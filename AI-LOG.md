@@ -327,4 +327,14 @@ Asked for: Switch LLM API provider to Deploy API endpoint (`https://api-cdn.depl
 Kept: Existing prompt sanitization, JSON schema extraction, evidence verification guardrails, and call logging infrastructure (`call_log.jsonl`).
 Changed: Implemented `callDeployApi` in `src/checker/llm-client.ts` targeting `https://api-cdn.deploy.com/api/v1/chat/completions` with Bearer auth, OpenAI format `{ model, messages, response_format }`, retry backoff on 503/429, and metric extraction (`requestId`, tokens, latency). Updated `evaluateSemanticWithLlm` to dispatch to `callDeployApi` when `MODEL_PROVIDER=deploy` or `DEPLOY_API_KEY` is set. Added `DEEPSEEK_V4_FLASH_PRICING` in `src/checker/call-logger.ts`. Updated `.env` and `.env.example`. Clarified paradigm adherence instructions in `src/checker/prompt-sanitizer.ts`. Added 3 unit tests in `tests/checker/llm-client.test.ts`.
 Rejected: Hardcoding credentials or endpoint URLs into source files; maintained clean environment variable overrides (`DEPLOY_API_URL`, `DEPLOY_API_KEY`, `MODEL_NAME`).
-By hand: Executed live end-to-end evaluation using `eval.mjs` against `custom-cases`: achieved 0 wrongful deductions, 100.0% recall (3/3), and 0.0% unsure rate (PASS). Confirmed 146/146 unit tests passing.
+By hand: Executed live end-to-end evaluation against custom-cases: achieved 0 wrongful deductions, 100.0% recall (3/3), and 0.0% unsure rate (PASS). Confirmed 146/146 unit tests passing.
+
+
+## 2026-11-25 — Audit Member 3 deliverables and fill assessment commit hashes (Criterion 1, 5, 8)
+Tool: Antigravity (Gemini 3.8 Flash)
+Asked for: Verify the codebase and completeness of Member 3's tasks against PA#3 requirements, identify discrepancies or missing items, and check preparedness for public deployment.
+Kept: Existing Web Flow implementation, auth middleware, 5 seed test accounts, lab/submission APIs, Review Queue integration, and human publish gate.
+Changed: Updated `SELF_ASSESSMENT_REPORT.md` replacing `[PLACEHOLDER]` commit links for Criterion 1 and Criterion 2 with verified commit hashes from git history (`5a89994` -> `2683811`, `74ec357` -> `6d66151`, `6be4442` -> `ce02537`, `f67310a` -> `59dedf4`, `6ae27b7` -> `92ed1d9`, `4ccdf4f`, `efb515d`, `1d56fa6` for Criterion 1; `fa30f40`, `31bab1e` -> `2e9d0d4`, `b9095c6`, `c8c5201` for Criterion 2).
+Rejected: Modifying passing contract tests or altering functional code since quality gate already passes 100% (146/146 tests).
+By hand: Ran full quality check `npm run check`, verified zero lint/format/typecheck errors, inspected route permissions, and compiled gap analysis for public deployment, CI link, and demo video.
+
