@@ -5,6 +5,16 @@
 > **Deployment:** https://leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com
 > **Việc tiếp theo:** Bước 2 — hoàn tất chức năng và chạy thử đầy đủ trước khi quay video.
 
+## Phạm vi PA3 đã đối chiếu rubric (26/11/2026)
+
+Xem [phân công đã chỉnh theo rubric](pa3-member-action-items.md), căn cứ `request.md` và rubric chi tiết trong `topic.md`.
+
+- PA3 chưa áp ngưỡng recall/unsure; offline checker có eval exit 0 hoặc 1 đều được, không được exit 2. Tiêu chí 3 vẫn yêu cầu 0 wrongful deductions trên dev set và đúng toàn bộ cặp ban-list.
+- Bắt buộc worker ở process độc lập, 9 sandbox attacks trên CI tag `pa3`, LLM thật, schema/timeout fallback, TA review và dữ liệu SV đúng quyền.
+- Chưa bắt buộc xây đầy đủ điểm sau publish, deadline, bài cuối và mẫu 10% pass trong milestone này. Nếu có Publish thì phải chặn mọi đường công bố khi chưa được TA duyệt.
+- Lần chạy dev set online đã commit và chấm lại khớp là bắt buộc; không cần gọi model lại chỉ vì artifact cũ. Chi phí 80 bài là phép ước tính, không phải yêu cầu chạy thêm 80 bài.
+- Giữ deployment đến khi có điểm PA4; API đủ cho demo, không bắt buộc thêm frontend.
+
 ## BƯỚC 0: Nhánh và tài liệu trên máy cá nhân
 
 - [x] Đang ở nhánh chore/pa3-final-docs (đã kiểm tra local).
@@ -59,6 +69,9 @@ Các mục sau chưa được sửa trong lần cập nhật tài liệu này:
 - [ ] **Compile error:** không trả compileSuccess true khi g++ thất bại; phân biệt lỗi biên dịch và runtime.
 - [ ] **Timeout:** wall-clock 3 giây hiện gồm khởi tạo container và biên dịch; kiểm tra bài đại diện, tách/điều chỉnh giới hạn có căn cứ để tránh timeout sai.
 - [ ] **Docker bắt buộc:** deployment phải báo lỗi rõ khi Docker không hoạt động, không âm thầm simulator. Runner hiện không đọc SANDBOX_MODE.
+- [ ] **Worker process độc lập:** tách worker khỏi process web; dùng queue/result store chia sẻ được giữa các process. Chứng minh API vẫn nhận bài khi worker tắt, bật lại chỉ lưu một bộ verdict.
+- [ ] **Accepted-only:** chỉ bài Accepted đi qua hard rules và LLM; không dùng compileSuccess làm điều kiện đủ.
+- [ ] **Schema/timeout:** output không hợp lệ hoặc timeout phải về unsure; có tests fake model không mạng.
 - [ ] Sau sửa code: chạy gate, push/merge theo quy trình nhóm, cập nhật VPS và chạy lại smoke test.
 
 ### 2.2. Kiểm chứng đầy đủ trên HTTPS deployment
@@ -79,11 +92,11 @@ labId = ID trả về khi TA tạo lab demo mới
 - [ ] Lab có ban-list Do not call std::sort và semantic Must use recursive merge sort.
 - [ ] Nộp 3 bài: merge sort đúng, bài gọi std::sort, bài có comment injection; lưu ID và response thật.
 - [ ] LLM thật có requestId, tokens, latency và chi phí trong bằng chứng runtime/checker; không coi unsure là bằng chứng gọi AI.
-- [ ] Hoàn tất bằng chứng chi phí 80 bài nếu yêu cầu bài nộp có mục này; dùng log thật và đơn giá đúng provider/model.
+- [ ] Hoàn tất phép tính ước lượng chi phí 80 bài theo model/đơn giá/token giả định nêu rõ; không bắt buộc chạy thêm 80 request. README và AI-LOG hiện có cần nhóm tự đối soát theo tiêu chí 4; không tự ghi thêm AI-LOG.
 - [ ] Trước publish, SV không thấy verdict/evidence/deduction hoặc input/output test gốc.
 - [ ] TA xem queue có item của lab vừa tạo; publish khi còn pending bị 400.
 - [ ] TA đọc và quyết định từng item; không tự động confirm tất cả chỉ để qua gate.
-- [ ] Khi hết pending, publish-status cho phép; TA chủ động publish trả 200.
+- [ ] Nếu giữ chức năng Publish: chỉ cho phép sau khi mọi kết quả liên quan đã có quyết định TA; không chỉ dựa vào pending=0 khi job còn queued/processing hoặc unsure chưa được giải quyết. PA3 không bắt buộc hoàn thiện hệ thống điểm sau publish.
 
 Route cho lab thật, thay ID trước khi gửi:
 
@@ -133,14 +146,14 @@ node dev-set/eval.mjs --data custom-cases --predictions custom-cases/predictions
 
 Dataset phải có problems/, solutions/ và labels.jsonl. Nếu dùng dev-set, thay đồng bộ đường dẫn dataset. Trên Ubuntu, bind mount cần quyền ghi cho UID 1000 của checker.
 
-- [ ] Checker chạy thật với --network none, MODEL_OFF=1, tạo predictions.
+- [ ] Checker chạy thật trên bản sao dev set chuẩn với --network none, MODEL_OFF=1, tạo predictions hợp lệ; chạy riêng custom-cases nếu cần.
 - [ ] Lưu kết quả eval thật: wrongful deductions, recall, unsure rate và exit status.
 
-**Không hứa trước offline sẽ PASS:** semantic có thể thành unsure, vượt ngưỡng unsure/recall dù wrongful deductions = 0. Nếu cần online eval, chạy riêng có chủ đích với provider thật. Không gọi LLM thật trong test tự động, không đổi nhãn/eval để qua chỉ tiêu và không trộn bằng chứng online/offline.
+**Cách nghiệm thu PA3:** offline checker phải chạy trên dev set chuẩn, tạo predictions hợp lệ để eval exit 0 hoặc 1, không phải 2. Semantic unsure là yêu cầu model-off, nên eval báo FAIL do recall/unsure không tự làm mất điểm tiêu chí 6. Tiêu chí 3 vẫn yêu cầu hard rules đúng mọi cặp ban-list và 0 wrongful deductions. Lần chạy online dev set thật đã commit, có predictions/báo cáo/call log và chấm lại khớp là bắt buộc; không nhất thiết chạy lại nếu artifact đã đủ. Không gọi LLM thật trong automated tests, không sửa dev set/eval và không trộn evidence online/offline.
 
 ## BƯỚC 3: Quay video tối đa 5 phút
 
-Chỉ quay sau khi Bước 2 đã xử lý và chạy thử thành công. Chuẩn bị request/source code; không quay cảnh build/chờ lâu.
+Chỉ quay sau khi các mục bắt buộc PA3 ở Bước 2 đã nghiệm thu; không chờ ngưỡng eval PA4 hoặc hoàn thiện hệ thống điểm. Chuẩn bị request/source code; không quay cảnh build/chờ lâu. Video ưu tiên luồng tiêu chí 1; checker/CI có thể dẫn bằng artifact thay vì quay đủ mọi phần.
 
 1. **0:00–0:20:** URL HTTPS, /healthz, giới thiệu TA/SV.
 2. **0:20–1:40:** TA tạo lab hai ràng buộc; SV nộp ba bài; kết quả sandbox và bằng chứng LLM thật.
@@ -199,7 +212,7 @@ git push
 5. Chọn **Create a merge commit** để giữ lịch sử nhóm; không Squash and merge theo quy trình bài nộp.
 
 - [ ] PR đã mở: ___________________________.
-- [ ] PA3.md có link CI thật; CI commit cuối của PR xanh.
+- [ ] PA3.md có link CI thật; CI commit cuối của PR xanh. Sau tạo tag cần thêm/xác nhận CI ứng với tag pa3 có đủ 9 sandbox attacks.
 - [ ] PR đã merge, giữ lịch sử.
 
 ## BƯỚC 7: Đồng bộ VPS và tạo tag pa3
@@ -244,7 +257,7 @@ git push origin pa3
 
 Nếu tag đã tồn tại, kiểm tra commit; không xóa/force-move tag trong quy trình này.
 
-- [ ] Tag pa3 trên GitHub trỏ bản cuối đã kiểm chứng.
+- [ ] Tag pa3 trên GitHub trỏ bản cuối đã kiểm chứng; repository Public, CI tag có 9 sandbox attacks; PA3.md dẫn thư mục dev-set run thật đã commit.
 
 ## BƯỚC 8: ZIP và nộp bài
 
@@ -291,8 +304,8 @@ Script không tẩy secrets trong lịch sử Git: nhóm phải bảo đảm l�
 - [ ] ZIP hợp lệ, có .git/HEAD, PA3.md và tài liệu/dataset/bằng chứng yêu cầu.
 - [ ] Thử giải nén ở thư mục khác, kiểm tra Git history và hướng dẫn chạy.
 - [ ] Nộp đúng file qua kênh môn học trước hạn, lưu xác nhận.
-- [ ] Giữ VPS chạy trong thời gian giảng viên cần chấm.
-- [ ] Chấm xong: deallocate VM ngừng phí compute; disk/IP có thể còn phí. Sao lưu trước khi xóa resource group nếu không dùng tiếp.
+- [ ] Giữ VPS chạy liên tục đến khi có điểm PA4 theo yêu cầu bài nộp.
+- [ ] Sau khi có điểm PA4 và hết yêu cầu duy trì: deallocate VM ngừng phí compute; disk/IP có thể còn phí. Sao lưu trước khi xóa resource group nếu không dùng tiếp.
 
 ## TÓM TẮT TIẾN ĐỘ
 

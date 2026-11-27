@@ -10,7 +10,7 @@
 
 ## Link deployment
 
-[ĐỂ TRỐNG — sẽ điền sau khi deploy]
+https://leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com
 
 ## Tài khoản test
 
