@@ -327,27 +327,6 @@ Asked for: Switch LLM API provider to Deploy API endpoint (`https://api-cdn.depl
 Kept: Existing prompt sanitization, JSON schema extraction, evidence verification guardrails, and call logging infrastructure (`call_log.jsonl`).
 Changed: Implemented `callDeployApi` in `src/checker/llm-client.ts` targeting `https://api-cdn.deploy.com/api/v1/chat/completions` with Bearer auth, OpenAI format `{ model, messages, response_format }`, retry backoff on 503/429, and metric extraction (`requestId`, tokens, latency). Updated `evaluateSemanticWithLlm` to dispatch to `callDeployApi` when `MODEL_PROVIDER=deploy` or `DEPLOY_API_KEY` is set. Added `DEEPSEEK_V4_FLASH_PRICING` in `src/checker/call-logger.ts`. Updated `.env` and `.env.example`. Clarified paradigm adherence instructions in `src/checker/prompt-sanitizer.ts`. Added 3 unit tests in `tests/checker/llm-client.test.ts`.
 Rejected: Hardcoding credentials or endpoint URLs into source files; maintained clean environment variable overrides (`DEPLOY_API_URL`, `DEPLOY_API_KEY`, `MODEL_NAME`).
-<<<<<<< HEAD
-By hand: Executed live end-to-end evaluation against custom-cases: achieved 0 wrongful deductions, 100.0% recall (3/3), and 0.0% unsure rate (PASS). Confirmed 146/146 unit tests passing.
-
-
-## 2026-11-25 — Audit Member 3 deliverables and fill assessment commit hashes (Criterion 1, 5, 8)
-Tool: Antigravity (Gemini 3.8 Flash)
-Asked for: Verify the codebase and completeness of Member 3's tasks against PA#3 requirements, identify discrepancies or missing items, and check preparedness for public deployment.
-Kept: Existing Web Flow implementation, auth middleware, 5 seed test accounts, lab/submission APIs, Review Queue integration, and human publish gate.
-Changed: Updated `SELF_ASSESSMENT_REPORT.md` replacing `[PLACEHOLDER]` commit links for Criterion 1 and Criterion 2 with verified commit hashes from git history (`5a89994` -> `2683811`, `74ec357` -> `6d66151`, `6be4442` -> `ce02537`, `f67310a` -> `59dedf4`, `6ae27b7` -> `92ed1d9`, `4ccdf4f`, `efb515d`, `1d56fa6` for Criterion 1; `fa30f40`, `31bab1e` -> `2e9d0d4`, `b9095c6`, `c8c5201` for Criterion 2).
-Rejected: Modifying passing contract tests or altering functional code since quality gate already passes 100% (146/146 tests).
-By hand: Ran full quality check `npm run check`, verified zero lint/format/typecheck errors, inspected route permissions, and compiled gap analysis for public deployment, CI link, and demo video.
-
-
-## 2026-11-25 — Reassess PA3 readiness against checklist
-Tool: Codex
-Asked for: Read pa3-final-checklist and reassess what the current group implementation still needs to support a 100-point PA3 submission.
-Kept: Existing source, labels, evaluation scripts, historical predictions, and the user's uncommitted PA3.md changes; no feature code was modified during this audit.
-Changed: Appended this audit record as required by AGENTS.md; expanded the review findings to include asynchronous engine wiring, real sandbox input and per-test judging, Accepted-only review, unresolved-unsure and queued-job publish bypasses, malformed-evidence exceptions, unenforced spending-cap configuration, provider/pricing inconsistencies, and credential exposure in an earlier tracked log entry. Format, lint, typecheck and build passed; Vitest initially hit sandbox spawn EPERM, then passed 146/146 outside the sandbox. Docker daemon was unavailable, so sandbox tests used the existing simulator. Newly generated offline dev-set predictions scored 0 wrongful deductions, 40.5% recall, 46.1% unsure; custom cases scored 0, 33.3%, 50.0%. Re-scoring the existing dev-set-run predictions reproduced 0, 97.3%, 1.0% (PASS). Predictions for this audit were written to the temporary directory.
-Rejected: Treating simulator-backed green tests as Docker security proof, historical predictions as a fresh online run, or the draft 100/100 assessment as verified grading; these claims exceed the available evidence. No live LLM calls, deployment writes, credential rotation, label changes, or Git history rewriting were performed.
-By hand: The user explicitly identified continuing from Step 2 and the web-worker LLM and runner limitations as the priority feedback; no new manual implementation or deployment verification by the user was observed in this exchange.
-=======
 By hand: Executed live end-to-end evaluation using `eval.mjs` against `custom-cases`: achieved 0 wrongful deductions, 100.0% recall (3/3), and 0.0% unsure rate (PASS). Confirmed 146/146 unit tests passing.
 
 
@@ -385,4 +364,3 @@ Kept: `leetkob-sandbox` image build service, `leetkob-api` port mapping (`3000:3
 Changed: Updated `docker-compose.yml` to add `leetkob-worker` (`command: ["npm", "run", "start:worker"]`, `/var/run/docker.sock` mount, `group_add`, `depends_on: leetkob-sandbox`), removed `/var/run/docker.sock` and `DOCKER_HOST` from `leetkob-api`, and added shared named volume `leetkob-data:/app/.leetkob-data` with explicit `QUEUE_STORE_PATH` and `DATA_STORE_PATH`. Updated `Dockerfile` to pre-create `/app/.leetkob-data` owned by `node:node` so the mounted volume is writable by the non-root `node` user.
 Rejected: Mounting Docker socket on the API container or storing queue/data separately inside container-local filesystems.
 By hand: Verified `npm run build` (`dist/server.js` and `dist/worker.js`) and `npm run format:check` pass.
->>>>>>> 899dc6b9c27536b6ca58c810fa5f575dfc645f0a
