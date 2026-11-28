@@ -305,7 +305,7 @@ export class DataStore {
       if (!item) {
         throw new Error(`Review item '${itemId}' not found.`);
       }
-      if (item.status === 'reviewed') {
+      if (item.status === 'reviewed' && item.verdict !== 'unsure') {
         throw new Error(`Review item '${itemId}' is already reviewed.`);
       }
       if (decision?.decision === 'override') {
@@ -324,11 +324,27 @@ export class DataStore {
     });
   }
 
+  /**
+   * Counts everything that blocks publishing a lab: review items still pending,
+   * reviewed items whose verdict is still `unsure` (the TA has not decided
+   * pass/violation), and submissions whose judging has not completed.
+   */
+  private countUnresolved(state: DataStoreState, labId: string): number {
+    const items = Object.values(state.reviewItems).filter(
+      (item) =>
+        item.labId === labId &&
+        (item.status === 'pending' || item.verdict === 'unsure')
+    ).length;
+    const submissions = Object.values(state.submissions).filter(
+      (submission) =>
+        submission.labId === labId && submission.status !== 'completed'
+    ).length;
+    return items + submissions;
+  }
+
   /** Reports readiness only; this method does not publish marks. */
   getPublishStatus(labId: string): PublishStatus {
-    const unreviewedCount = Object.values(this.readState().reviewItems).filter(
-      (item) => item.labId === labId && item.status === 'pending'
-    ).length;
+    const unreviewedCount = this.countUnresolved(this.readState(), labId);
     return { canPublish: unreviewedCount === 0, unreviewedCount };
   }
 
@@ -337,10 +353,7 @@ export class DataStore {
     return this.updateState((state) => {
       const lab = state.labs[labId];
       if (!lab) throw new Error(`Lab '${labId}' not found.`);
-      const unreviewedCount = Object.values(state.reviewItems).filter(
-        (item) => item.labId === labId && item.status === 'pending'
-      ).length;
-      if (unreviewedCount > 0) {
+      if (this.countUnresolved(state, labId) > 0) {
         throw new Error(`Lab '${labId}' still has unreviewed items.`);
       }
       lab.status = 'published';

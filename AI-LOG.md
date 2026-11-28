@@ -323,7 +323,7 @@ By hand: Verified live API execution using `gemini-3.5-flash-lite`: `eval.mjs` a
 
 ## 2026-11-24 — integrate Deploy API with OpenAI-compatible DeepSeek chat completions (Criterion 4, 6)
 Tool: Antigravity (Gemini 3.8 Flash)
-Asked for: Switch LLM API provider to Deploy API endpoint (`https://api-cdn.deploy.com/api/v1/chat/completions`) using `DEPLOY_API_KEY` (`VnaawNiB/D8NSB0753eFBg==`) with model `deepseek-ai/deepseek-v4.1-flash-1017`.
+Asked for: Switch LLM API provider to Deploy API endpoint (`https://api-cdn.deploy.com/api/v1/chat/completions`) using `DEPLOY_API_KEY` ([REDACTED]) with model `deepseek-ai/deepseek-v4.1-flash-1017`.
 Kept: Existing prompt sanitization, JSON schema extraction, evidence verification guardrails, and call logging infrastructure (`call_log.jsonl`).
 Changed: Implemented `callDeployApi` in `src/checker/llm-client.ts` targeting `https://api-cdn.deploy.com/api/v1/chat/completions` with Bearer auth, OpenAI format `{ model, messages, response_format }`, retry backoff on 503/429, and metric extraction (`requestId`, tokens, latency). Updated `evaluateSemanticWithLlm` to dispatch to `callDeployApi` when `MODEL_PROVIDER=deploy` or `DEPLOY_API_KEY` is set. Added `DEEPSEEK_V4_FLASH_PRICING` in `src/checker/call-logger.ts`. Updated `.env` and `.env.example`. Clarified paradigm adherence instructions in `src/checker/prompt-sanitizer.ts`. Added 3 unit tests in `tests/checker/llm-client.test.ts`.
 Rejected: Hardcoding credentials or endpoint URLs into source files; maintained clean environment variable overrides (`DEPLOY_API_URL`, `DEPLOY_API_KEY`, `MODEL_NAME`).

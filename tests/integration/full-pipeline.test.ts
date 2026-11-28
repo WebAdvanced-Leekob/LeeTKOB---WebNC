@@ -259,7 +259,7 @@ describe('Full Pipeline — Criterion 1 Scenario', () => {
     expect(aliasQueue.status).toBe(200);
     expect(aliasQueue.body).toEqual(queue.body);
     expect(pagination.totalItems).toBe(5);
-    for (const item of items) {
+    for (const item of items.filter((i) => i.verdict !== 'unsure')) {
       const reviewed = await request(app)
         .post(`${base}/review-queue/${item.id}/decision`)
         .set('Authorization', 'Bearer ta-class-1')
@@ -272,6 +272,38 @@ describe('Full Pipeline — Criterion 1 Scenario', () => {
         reviewedAt: expect.any(String),
       });
     }
+
+    // Confirming an unsure verdict does not resolve it: Publish stays blocked.
+    const unsureItems = items.filter((item) => item.verdict === 'unsure');
+    const confirmedUnsure = await request(app)
+      .post(`${base}/review-queue/${unsureItems[0].id}/decision`)
+      .set('Authorization', 'Bearer ta-class-1')
+      .send({ decision: 'confirm' });
+    expect(confirmedUnsure.status).toBe(200);
+    expect(
+      (
+        await request(app)
+          .get(`${base}/publish-status`)
+          .set('Authorization', 'Bearer ta-class-1')
+      ).body
+    ).toMatchObject({ canPublish: false, unreviewedCount: 3 });
+
+    // The TA must decide pass/violation for every unsure verdict.
+    for (const item of unsureItems.slice(1)) {
+      const decided = await request(app)
+        .post(`${base}/review-queue/${item.id}/decision`)
+        .set('Authorization', 'Bearer ta-class-1')
+        .send({
+          decision: 'override',
+          newVerdict: 'pass',
+          reason: 'TA checked the code',
+        });
+      expect(decided.status).toBe(200);
+    }
+    await request(app)
+      .post(`${base}/review-queue/${unsureItems[0].id}/decision`)
+      .set('Authorization', 'Bearer ta-class-1')
+      .send({ decision: 'override', newVerdict: 'pass' });
 
     // 9. Readiness alone must not publish grades.
     const readyStatus = await request(app)
