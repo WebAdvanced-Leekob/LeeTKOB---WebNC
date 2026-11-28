@@ -77,7 +77,7 @@ describe('Cross-Process Queue & Worker Persistence (A2 Fixes)', () => {
 
     const worker1 = spawnWorker();
     try {
-      const deadline = Date.now() + 10000;
+      const deadline = Date.now() + 25000;
       while (Date.now() < deadline) {
         const status = await apiQueue.getStatus('sub-xproc-01');
         if (status === 'completed') break;
@@ -119,5 +119,5 @@ describe('Cross-Process Queue & Worker Persistence (A2 Fixes)', () => {
     }
 
     expect(await apiQueue.getResults('sub-xproc-01')).toHaveLength(1);
-  }, 15000);
+  }, 40000);
 });

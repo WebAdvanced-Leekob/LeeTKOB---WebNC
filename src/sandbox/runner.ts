@@ -57,7 +57,7 @@ export function compareTokens(actual: string, expected: string): boolean {
  */
 export function isDockerAvailable(): boolean {
   try {
-    execSync('docker info', { stdio: 'ignore', timeout: 1500 });
+    execSync('docker info', { stdio: 'ignore', timeout: 5000 });
     return true;
   } catch {
     return false;
