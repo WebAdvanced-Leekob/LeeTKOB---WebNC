@@ -90,16 +90,19 @@ const MOCK_REVIEW_QUEUE: ReviewQueueItem[] = [
 ];
 
 // Preserve the PA#02 fixture while serving every lab from the shared store.
-defaultDataStore.createLab({
-  id: VALID_LAB_ID,
-  classId: VALID_LAB_CLASS_ID,
-  title: 'PA#02 review queue',
-  statement: '',
-  testCases: [],
-  constraints: [],
-});
-for (const item of MOCK_REVIEW_QUEUE) {
-  defaultDataStore.addReviewItem({ ...item, labId: VALID_LAB_ID });
+// The store is persisted, so seed only once: a restart must not re-create it.
+if (!defaultDataStore.getLab(VALID_LAB_ID)) {
+  defaultDataStore.createLab({
+    id: VALID_LAB_ID,
+    classId: VALID_LAB_CLASS_ID,
+    title: 'PA#02 review queue',
+    statement: '',
+    testCases: [],
+    constraints: [],
+  });
+  for (const item of MOCK_REVIEW_QUEUE) {
+    defaultDataStore.addReviewItem({ ...item, labId: VALID_LAB_ID });
+  }
 }
 
 const VALID_STATUSES: (ReviewItemStatus | 'all')[] = [
