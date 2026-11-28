@@ -39,6 +39,9 @@ services:
       DOCKER_HOST: unix:///var/run/docker.sock
       QUEUE_STORE_PATH: /app/.leetkob-data/submission-queue.json
       DATA_STORE_PATH: /app/.leetkob-data/data-store.json
+      # /app belongs to root and the worker runs as `node`: keep the call log
+      # (provider request IDs, tokens, cost) on the writable, persistent volume.
+      CALL_LOG_PATH: /app/.leetkob-data/call_log.jsonl
     # Set DOCKER_GID in .env to the host socket's group ID on Linux.
     group_add:
       - "${DOCKER_GID:-0}"
