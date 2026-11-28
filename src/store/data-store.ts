@@ -73,6 +73,56 @@ function createEmptyDataStoreState(): DataStoreState {
 }
 
 /**
+ * Stratified reservoir sampling of pass verdicts: one random item per window of
+ * 10 passes enters the review queue; a reviewed sample is never replaced.
+ */
+function applyPassVerdict(
+  state: DataStoreState,
+  item: StoredReviewQueueItem,
+  randomValue: number
+): boolean {
+  if (state.reviewItems[item.id]) {
+    throw new Error(`Review item '${item.id}' already exists.`);
+  }
+  if (!state.passSamplingWindows) {
+    state.passSamplingWindows = {};
+  }
+  const window = state.passSamplingWindows[item.labId] ?? {
+    totalPasses: 0,
+    currentSampledItemId: null,
+  };
+
+  const indexInWindow = window.totalPasses % 10;
+  window.totalPasses += 1;
+
+  let sampled = false;
+  if (indexInWindow === 0) {
+    state.reviewItems[item.id] = structuredClone(item);
+    window.currentSampledItemId = item.id;
+    sampled = true;
+  } else {
+    const probability = 1 / (indexInWindow + 1);
+    if (randomValue < probability) {
+      const prevId = window.currentSampledItemId;
+      const prevItem = prevId ? state.reviewItems[prevId] : undefined;
+      if (!prevItem) {
+        state.reviewItems[item.id] = structuredClone(item);
+        window.currentSampledItemId = item.id;
+        sampled = true;
+      } else if (prevItem.status === 'pending') {
+        delete state.reviewItems[prevId!];
+        state.reviewItems[item.id] = structuredClone(item);
+        window.currentSampledItemId = item.id;
+        sampled = true;
+      }
+    }
+  }
+
+  state.passSamplingWindows[item.labId] = window;
+  return sampled;
+}
+
+/**
  * Persistent / in-memory DataStore.
  * Uses file-backed atomic JSON storage when configured (or outside tests)
  * so independent API and Worker processes share state seamlessly.
@@ -195,46 +245,41 @@ export class DataStore {
     item: StoredReviewQueueItem,
     randomValue: number = Math.random()
   ): boolean {
+    return this.updateState((state) => ({
+      result: applyPassVerdict(state, item, randomValue),
+      changed: true,
+    }));
+  }
+
+  /**
+   * Saves a judged submission's sandbox result and its review items in one
+   * atomic write. Returns false and writes nothing when the submission is
+   * already completed, so a job that runs twice stores one set of verdicts.
+   * Items with a randomValue are pass verdicts and go through pass sampling.
+   */
+  completeSubmission(
+    submissionId: string,
+    result: SandboxExecutionResult,
+    items: { item: StoredReviewQueueItem; randomValue?: number }[]
+  ): boolean {
     return this.updateState((state) => {
-      if (state.reviewItems[item.id]) {
-        throw new Error(`Review item '${item.id}' already exists.`);
+      const submission = state.submissions[submissionId];
+      if (!submission) {
+        throw new Error(`Submission '${submissionId}' not found.`);
       }
-      if (!state.passSamplingWindows) {
-        state.passSamplingWindows = {};
+      if (submission.status === 'completed') {
+        return { result: false, changed: false };
       }
-      const window = state.passSamplingWindows[item.labId] ?? {
-        totalPasses: 0,
-        currentSampledItemId: null,
-      };
-
-      const indexInWindow = window.totalPasses % 10;
-      window.totalPasses += 1;
-
-      let sampled = false;
-      if (indexInWindow === 0) {
-        state.reviewItems[item.id] = structuredClone(item);
-        window.currentSampledItemId = item.id;
-        sampled = true;
-      } else {
-        const probability = 1 / (indexInWindow + 1);
-        if (randomValue < probability) {
-          const prevId = window.currentSampledItemId;
-          const prevItem = prevId ? state.reviewItems[prevId] : undefined;
-          if (!prevItem) {
-            state.reviewItems[item.id] = structuredClone(item);
-            window.currentSampledItemId = item.id;
-            sampled = true;
-          } else if (prevItem.status === 'pending') {
-            delete state.reviewItems[prevId!];
-            state.reviewItems[item.id] = structuredClone(item);
-            window.currentSampledItemId = item.id;
-            sampled = true;
-          }
+      for (const { item, randomValue } of items) {
+        if (randomValue !== undefined) {
+          applyPassVerdict(state, item, randomValue);
+        } else if (!state.reviewItems[item.id]) {
+          state.reviewItems[item.id] = structuredClone(item);
         }
       }
-
-      state.passSamplingWindows[item.labId] = window;
-      return { result: sampled, changed: true };
+      submission.result = structuredClone(result);
+      submission.status = 'completed';
+      return { result: true, changed: true };
     });
   }
 

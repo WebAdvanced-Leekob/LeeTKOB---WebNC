@@ -1,7 +1,15 @@
 import 'dotenv/config';
 import { defaultJudgeWorker } from './queue/judge-worker.js';
+import { defaultSubmissionQueue } from './queue/submission-queue.js';
 
 const POLL_INTERVAL_MS = Number(process.env.WORKER_POLL_INTERVAL_MS) || 500;
+
+// This is the only worker process, so a job still marked 'processing' was
+// left behind when the previous worker stopped; judge it again.
+const recovered = await defaultSubmissionQueue.requeueStalled();
+if (recovered > 0) {
+  console.log(`Re-queued ${recovered} job(s) left in processing.`);
+}
 
 defaultJudgeWorker.start();
 console.log(

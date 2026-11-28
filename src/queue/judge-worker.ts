@@ -11,6 +11,7 @@ import {
   DataStore,
   type StoredReviewQueueItem,
 } from '../store/data-store.js';
+import type { ConstraintVerdict } from '../types/constraint.types.js';
 import type { SandboxExecutionResult } from '../types/sandbox.types.js';
 import { defaultSubmissionQueue, SubmissionQueue } from './submission-queue.js';
 
@@ -80,6 +81,12 @@ export class JudgeWorker {
       if ((await this.queue.getResults(job.submissionId)).length > 0) {
         return true;
       }
+      const stored = this.dataStore.getSubmission(job.submissionId);
+      if (stored?.status === 'completed' && stored.result) {
+        // A previous run saved the verdicts but stopped before the queue did.
+        await this.queue.storeResult(job.submissionId, stored.result);
+        return true;
+      }
 
       let result: SandboxExecutionResult;
       let failed = false;
@@ -107,18 +114,36 @@ export class JudgeWorker {
       }
 
       const lab = this.dataStore.getLab(job.labId);
+      const items: { item: StoredReviewQueueItem; randomValue?: number }[] = [];
       if (lab && result.status === 'ACCEPTED') {
-        const verdicts = await evaluateSubmissionWithEngine({
-          statement: lab.statement,
-          sourceCode: job.sourceCode,
-          constraints: lab.constraints,
-          labId: job.labId,
-          ...(lab.spendingCapUsd !== undefined
-            ? { spendingCapUsd: lab.spendingCapUsd }
-            : {}),
-        });
+        let verdicts: ConstraintVerdict[];
+        try {
+          verdicts = await evaluateSubmissionWithEngine({
+            statement: lab.statement,
+            sourceCode: job.sourceCode,
+            constraints: lab.constraints,
+            labId: job.labId,
+            ...(lab.spendingCapUsd !== undefined
+              ? { spendingCapUsd: lab.spendingCapUsd }
+              : {}),
+          });
+        } catch (error) {
+          // Never strand a job: the TA decides every constraint instead.
+          console.error(
+            `[Judge worker] Constraint check failed for ${job.submissionId}; every constraint goes to the TA as unsure:`,
+            error
+          );
+          verdicts = lab.constraints.map((constraint) => ({
+            constraintId: constraint.id,
+            verdict: 'unsure',
+            evidence: [],
+            suggestedDeduction: 0,
+            unsureReason: 'model_unsure',
+            decidedBy: 'llm',
+          }));
+        }
         for (const verdict of verdicts) {
-          const reviewItem: StoredReviewQueueItem = {
+          const item: StoredReviewQueueItem = {
             id: randomUUID(),
             labId: job.labId,
             submissionId: job.submissionId,
@@ -135,18 +160,25 @@ export class JudgeWorker {
             reviewedBy: null,
             reviewedAt: null,
           };
-
-          if (verdict.verdict === 'pass') {
-            this.dataStore.recordPassVerdict(reviewItem, this.rng());
-          } else {
-            this.dataStore.addReviewItem(reviewItem);
-          }
+          items.push(
+            verdict.verdict === 'pass'
+              ? { item, randomValue: this.rng() }
+              : { item }
+          );
         }
       }
 
-      // Queue-only clients may not have a corresponding DataStore submission.
-      if (this.dataStore.getSubmission(job.submissionId)) {
-        this.dataStore.updateSubmissionResult(job.submissionId, result);
+      if (stored) {
+        this.dataStore.completeSubmission(job.submissionId, result, items);
+      } else {
+        // Queue-only clients have no DataStore submission to complete.
+        for (const { item, randomValue } of items) {
+          if (randomValue !== undefined) {
+            this.dataStore.recordPassVerdict(item, randomValue);
+          } else {
+            this.dataStore.addReviewItem(item);
+          }
+        }
       }
       await this.queue.storeResult(job.submissionId, result);
       if (failed) await this.queue.markFailed(job.submissionId);
