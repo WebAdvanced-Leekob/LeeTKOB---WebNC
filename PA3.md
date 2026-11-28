@@ -28,7 +28,38 @@ Theo [FAQ-08 của Product Owners (2026-10-25)](docs/FAQ.md#faq-08), trước kh
 
 ## Link CI run
 
-[ĐỂ TRỐNG — sẽ điền sau khi CI xanh]
+CI chạy trên tag `pa3` (workflow [ci.yml](.github/workflows/ci.yml): format, lint, typecheck, build image sandbox rồi chạy toàn bộ test, gồm 9 attack submissions trong [tests/sandbox_attacks/](tests/sandbox_attacks/) chạy bằng Docker thật):
+
+[ĐIỀN LINK CI RUN CỦA TAG pa3 TẠI ĐÂY]
+
+## Lần chạy dev set bằng mô hình thật (đã commit)
+
+Thư mục [dev-set-run/](dev-set-run/):
+
+- [predictions.jsonl](dev-set-run/predictions.jsonl): 102 dự đoán do checker sinh ra (không chép từ `labels.jsonl`).
+- [eval_report.txt](dev-set-run/eval_report.txt): báo cáo đầy đủ của `eval.mjs`.
+- [call_log.jsonl](call_log.jsonl): mỗi lượt gọi có `requestId` của provider, model, token, latency, chi phí. Các lượt đầu dùng `gemini-3.5-flash-lite`; các lượt sau dùng `deepseek-ai/deepseek-v4.1-flash-1017` qua Deploy API.
+
+Chấm lại bằng `eval.mjs` gốc (đã kiểm tra, khớp báo cáo): 0 wrongful deductions, recall 97,3% (36/37), unsure 1,0% (1/102).
+
+```bash
+node dev-set/eval.mjs --data dev-set --predictions dev-set-run/predictions.jsonl
+```
+
+Chế độ tắt mô hình trên dev set (chỉ hard rules, ngữ nghĩa → `unsure`, không mạng): 0 wrongful deductions.
+
+```bash
+docker build -t leetkob-checker -f docker/Dockerfile.checker .
+mkdir -p out && chmod 777 out
+docker run --rm --network none -e MODEL_OFF=1 -v "$(pwd)/dev-set:/data:ro" -v "$(pwd)/out:/out" leetkob-checker --dataset /data --out /out/predictions.jsonl
+node dev-set/eval.mjs --data dev-set --predictions out/predictions.jsonl
+```
+
+`dev-set/` trùng từng byte với bản gốc (LF; SHA-256 `eval.mjs` bắt đầu `c836edd8713521bb`, `labels.jsonl` bắt đầu `262cda7b0ef5612e`). Test case tự viết của nhóm nằm ở [custom-cases/](custom-cases/) (5 case, có trap và injection).
+
+## Cấu hình mô hình trên deployment
+
+Server đọc biến môi trường (không commit key): `MODEL_PROVIDER=deploy`, `DEPLOY_API_KEY`, `DEPLOY_API_URL`, `MODEL_NAME=deepseek-ai/deepseek-v4.1-flash-1017`, `MODEL_SPENDING_CAP_USD`. Xem [.env.example](.env.example). Worker chạy là process riêng (`npm run start:worker`) dùng chung queue/data store với API qua volume (xem [docker-compose.yml](docker-compose.yml)).
 
 ## Hướng dẫn chạy Docker Checker CLI
 
@@ -41,7 +72,7 @@ docker build -t leetkob-checker -f docker/Dockerfile.checker .
 
 ### 2. Chạy chấm bộ test ở chế độ Offline (MODEL_OFF=1, không mạng)
 ```bash
-docker run --network none -e MODEL_OFF=1 -v $(pwd)/custom-cases:/data leetkob-checker --dataset /data --out /data/predictions.jsonl
+docker run --rm --network none -e MODEL_OFF=1 -v "$(pwd)/custom-cases:/data" leetkob-checker --dataset /data --out /data/predictions.jsonl
 ```
 
 ### 3. Chạy trực tiếp qua Node/npm (Local development)
@@ -55,4 +86,4 @@ npm run checker -- --dataset custom-cases --out custom-cases/predictions.jsonl
 
 ## Link video demo
 
-[ĐỂ TRỐNG — sẽ quay sau]
+[ĐIỀN LINK VIDEO DEMO (≤ 5 PHÚT) TẠI ĐÂY]
