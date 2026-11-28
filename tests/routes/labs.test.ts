@@ -88,3 +88,48 @@ describe('POST /api/v1/classes/:classId/labs', () => {
     expect(res.body.status).toBe(400);
   });
 });
+
+describe('request body size and parse errors', () => {
+  it('should accept a lab whose test data is larger than 100 KB (dev-set sort-merge size)', async () => {
+    const big = '1 '.repeat(75_000);
+    const res = await request(app)
+      .post('/api/v1/classes/class-1/labs')
+      .set('Authorization', 'Bearer ta-class-1')
+      .send({
+        ...labBody,
+        testCases: [{ id: 'tc-big', input: big, expectedOutput: big }],
+      });
+
+    expect(res.status).toBe(201);
+  });
+
+  it('should answer a payload over the limit with RFC 9457 problem details', async () => {
+    const huge = 'x'.repeat(6 * 1024 * 1024);
+    const res = await request(app)
+      .post('/api/v1/classes/class-1/labs')
+      .set('Authorization', 'Bearer ta-class-1')
+      .send({ ...labBody, statement: huge });
+
+    expect(res.status).toBe(413);
+    expect(res.headers['content-type']).toContain('application/problem+json');
+    expect(res.body).toMatchObject({
+      type: expect.any(String),
+      title: expect.any(String),
+      status: 413,
+      detail: expect.any(String),
+      instance: '/api/v1/classes/class-1/labs',
+    });
+  });
+
+  it('should answer malformed JSON with problem details instead of an HTML page', async () => {
+    const res = await request(app)
+      .post('/api/v1/classes/class-1/labs')
+      .set('Authorization', 'Bearer ta-class-1')
+      .set('Content-Type', 'application/json')
+      .send('{"title": ');
+
+    expect(res.status).toBe(400);
+    expect(res.headers['content-type']).toContain('application/problem+json');
+    expect(res.body.instance).toBe('/api/v1/classes/class-1/labs');
+  });
+});
