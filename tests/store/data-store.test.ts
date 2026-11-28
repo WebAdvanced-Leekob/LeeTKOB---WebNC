@@ -271,11 +271,51 @@ describe('DataStore — Review Queue', () => {
     );
     store.addReviewItem(reviewItem('other-lab', { labId: 'lab-2' }));
     store.reviewItem('item-1', ta.id);
-    store.reviewItem('item-2', ta.id);
+    store.reviewItem('item-2', ta.id, {
+      decision: 'override',
+      newVerdict: 'pass',
+    });
     expect(store.getPublishStatus(lab.id)).toEqual({
       canPublish: true,
       unreviewedCount: 0,
     });
     expect(store.getPublishStatus('lab-2').canPublish).toBe(false);
+  });
+
+  it('getPublishStatus() should keep canPublish=false when a confirmed verdict is still unsure', () => {
+    store.addReviewItem(
+      reviewItem('item-1', { verdict: 'unsure', unsureReason: 'timeout' })
+    );
+    store.createLab(lab);
+    store.reviewItem('item-1', ta.id);
+    expect(store.getPublishStatus(lab.id)).toEqual({
+      canPublish: false,
+      unreviewedCount: 1,
+    });
+    expect(() => store.publishLab(lab.id)).toThrow(/unreviewed/i);
+    store.reviewItem('item-1', ta.id, {
+      decision: 'override',
+      newVerdict: 'violation',
+    });
+    expect(store.getPublishStatus(lab.id).canPublish).toBe(true);
+    expect(() =>
+      store.reviewItem('item-1', ta.id, { decision: 'confirm' })
+    ).toThrow(/already reviewed/i);
+  });
+
+  it('getPublishStatus() should keep canPublish=false while a submission is still queued', () => {
+    store.createLab(lab);
+    store.createSubmission({
+      submissionId: 'sub-queued',
+      labId: lab.id,
+      studentAnonymousId: 'anon-1',
+      sourceCode: 'int main(){}',
+      testCases: [],
+    });
+    expect(store.getPublishStatus(lab.id)).toEqual({
+      canPublish: false,
+      unreviewedCount: 1,
+    });
+    expect(() => store.publishLab(lab.id)).toThrow(/unreviewed/i);
   });
 });

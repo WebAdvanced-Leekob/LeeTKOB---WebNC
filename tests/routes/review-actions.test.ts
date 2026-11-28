@@ -53,7 +53,14 @@ function decide(
 }
 
 async function reviewAll() {
-  for (const item of items) expect((await decide(item.id)).status).toBe(200);
+  for (const item of items) {
+    // An unsure verdict is only resolved once the TA decides pass/violation.
+    const body =
+      item.verdict === 'unsure'
+        ? { decision: 'override', newVerdict: 'pass', reason: 'TA checked' }
+        : { decision: 'confirm' };
+    expect((await decide(item.id, body)).status).toBe(200);
+  }
 }
 
 function expectProblem(res: request.Response, status: number) {
@@ -206,6 +213,46 @@ describe('POST /api/v1/classes/:classId/labs/:labId/publish', () => {
     });
   });
 
+  it('should reject with 400 when a confirmed verdict is still unsure', async () => {
+    for (const item of items) expect((await decide(item.id)).status).toBe(200);
+    const res = await request(app)
+      .post(`${base}/publish`)
+      .set('Authorization', 'Bearer ta-class-1');
+    expectProblem(res, 400);
+    expect(res.body.unreviewedCount).toBe(1);
+    // The TA can still resolve the confirmed-unsure item afterwards.
+    expect(
+      (await decide(items[1].id, { decision: 'override', newVerdict: 'pass' }))
+        .status
+    ).toBe(200);
+    expect(
+      (
+        await request(app)
+          .post(`${base}/publish`)
+          .set('Authorization', 'Bearer ta-class-1')
+      ).status
+    ).toBe(200);
+  });
+
+  it('should reject with 400 while a submission is still queued', async () => {
+    await reviewAll();
+    defaultDataStore.createSubmission({
+      submissionId: randomUUID(),
+      labId: lab.id,
+      studentAnonymousId: 'anon-abcd1234',
+      sourceCode: 'int main(){}',
+      testCases: [],
+    });
+    const res = await request(app)
+      .post(`${base}/publish`)
+      .set('Authorization', 'Bearer ta-class-1');
+    expectProblem(res, 400);
+    expect(defaultDataStore.getLab(lab.id)).not.toHaveProperty(
+      'status',
+      'published'
+    );
+  });
+
   it('should reject with 403 when student tries to publish', async () => {
     await reviewAll();
     expectProblem(
@@ -261,7 +308,15 @@ describe('Review action access guards', () => {
   it('should allow admin to review and explicitly publish', async () => {
     for (const item of items)
       expect(
-        (await decide(item.id, { decision: 'confirm' }, 'admin-token')).status
+        (
+          await decide(
+            item.id,
+            item.verdict === 'unsure'
+              ? { decision: 'override', newVerdict: 'violation' }
+              : { decision: 'confirm' },
+            'admin-token'
+          )
+        ).status
       ).toBe(200);
     expect(
       (

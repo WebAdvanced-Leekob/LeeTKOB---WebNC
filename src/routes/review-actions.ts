@@ -65,7 +65,8 @@ reviewActionsRouter.post(
       );
       return;
     }
-    if (item.status === 'reviewed') {
+    // A confirmed `unsure` is not a decision yet, so the TA may still resolve it.
+    if (item.status === 'reviewed' && item.verdict !== 'unsure') {
       sendProblemDetails(res, {
         type: `${PROBLEM_BASE_URL}/item-already-reviewed`,
         title: 'Item Already Reviewed',
