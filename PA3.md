@@ -34,7 +34,8 @@ Theo [FAQ-10](docs/FAQ.md#faq-10), hàng chờ duyệt của TA gồm mọi verd
 
 CI chạy trên tag `pa3` (workflow [ci.yml](.github/workflows/ci.yml): format, lint, typecheck, build image sandbox rồi chạy toàn bộ test, gồm 9 attack submissions trong [tests/sandbox_attacks/](tests/sandbox_attacks/) chạy bằng Docker thật):
 
-https://github.com/WebAdvanced-Leekob/LeeTKOB---WebNC/actions/runs/46220919021
+- Run trên tag `pa3` (commit `d49047d`, mã nguồn đang chạy trên deployment), thành công: https://github.com/WebAdvanced-Leekob/LeeTKOB---WebNC/actions/runs/46220919021
+- Run trên `main` sau khi merge PR #15 (commit `f35395f`, chỉ thêm tài liệu so với `d49047d`), thành công: https://github.com/WebAdvanced-Leekob/LeeTKOB---WebNC/actions/runs/46229603236
 
 ## Lần chạy dev set bằng mô hình thật (đã commit)
 
