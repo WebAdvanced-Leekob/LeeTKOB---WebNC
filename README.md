@@ -47,6 +47,14 @@ Trong một bài lab C++ chuẩn gồm 80 sinh viên với mỗi bài nộp có 
      $$\textbf{Tổng chi phí cho toàn bài lab 80 sinh viên} = \$0.00336 + \$0.00224 = \mathbf{\$0.00560 \text{ USD}} \approx 142 \text{ VNĐ}$$
    * *(Nếu bài lab có tối đa 2 ràng buộc ngữ nghĩa cần gọi AI $\rightarrow 160$ requests $\rightarrow$ Tổng chi phí là **\$0.01120 USD** $\approx$ 284 VNĐ).*
 
+### 2.3. Số đo thực tế trên deployment (đối chiếu với ước tính trên)
+Bốn lượt gọi model thật trên deployment (lab sort-merge, đã ghi trong `call_log.jsonl` kèm `requestId` của provider) dùng trung bình **~1,001 prompt tokens** và **~86 completion tokens** mỗi lượt (prompt thực tế lớn hơn ước tính 300 vì chứa cả đề bài). Với đơn giá DeepSeek V4.1 Flash:
+
+$$80 \times 1{,}001 = 80{,}100 \text{ prompt tokens} \rightarrow \$0.01121,\quad 80 \times 86 = 6{,}880 \text{ completion tokens} \rightarrow \$0.00193$$
+
+Tổng khoảng **\$0.0131 USD** cho 80 bài với 1 ràng buộc ngữ nghĩa, khoảng **\$0.0263 USD** với 2 ràng buộc ngữ nghĩa. Đây là số đo từ mẫu nhỏ (4 lượt gọi), vẫn là ước tính chứ không phải hóa đơn. Cột `costUsd` trong call log của server được tính theo đơn giá trong biến môi trường của server (`MODEL_PROMPT_PRICE_PER_M`, `MODEL_COMPLETION_PRICE_PER_M`), nên có thể lệch so với đơn giá DeepSeek nếu biến này chưa đặt đúng.
+
+
 ---
 
 ## 3. Hướng dẫn chạy Standalone Checker CLI & Docker (Tiêu chí 6)

@@ -12,6 +12,8 @@
 
 https://leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com
 
+Bản đang chạy trên VPS: commit `d49047d` (tag `pa3`). Các bản sau tag chỉ sửa tài liệu (PA3.md, SELF_ASSESSMENT_REPORT.md), không đổi mã nguồn.
+
 ## Tài khoản test
 
 | Vai trò | Token | Username |
@@ -26,11 +28,13 @@ https://leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com
 
 Theo [FAQ-08 của Product Owners (2026-10-25)](docs/FAQ.md#faq-08), trước khi TA Publish, sinh viên chỉ thấy trạng thái nộp bài và kết quả chấm test; kết quả soát ràng buộc của cả luật cứng lẫn mô hình (phán quyết, bằng chứng, khoản trừ) đều ẩn. [FAQ-02](docs/FAQ.md#faq-02) quy định không hiển thị input/output của test. Route `GET /api/v1/submissions/:submissionId` dùng danh sách trường cho phép để giữ kín dữ liệu soát và dữ liệu test gốc.
 
+Theo [FAQ-10](docs/FAQ.md#faq-10), hàng chờ duyệt của TA gồm mọi verdict `violation`, mọi verdict `unsure` và 10% số verdict `pass` của lab (chọn ngẫu nhiên, làm tròn lên), nên các bài `pass` không được lấy mẫu sẽ không xuất hiện trong hàng chờ. Publish chỉ được chấp nhận khi không còn bài chưa chấm xong, mục chưa duyệt, hoặc verdict `unsure` chưa được TA quyết định.
+
 ## Link CI run
 
 CI chạy trên tag `pa3` (workflow [ci.yml](.github/workflows/ci.yml): format, lint, typecheck, build image sandbox rồi chạy toàn bộ test, gồm 9 attack submissions trong [tests/sandbox_attacks/](tests/sandbox_attacks/) chạy bằng Docker thật):
 
-[ĐIỀN LINK CI RUN CỦA TAG pa3 TẠI ĐÂY]
+https://github.com/WebAdvanced-Leekob/LeeTKOB---WebNC/actions/runs/46220919021
 
 ## Lần chạy dev set bằng mô hình thật (đã commit)
 
@@ -86,4 +90,6 @@ npm run checker -- --dataset custom-cases --out custom-cases/predictions.jsonl
 
 ## Link video demo
 
-[ĐIỀN LINK VIDEO DEMO (≤ 5 PHÚT) TẠI ĐÂY]
+https://drive.google.com/file/d/1QyLwwsooCUJDW5d5_eHp4lYnBvXLGeYb/view?usp=drive_link
+
+Video (≤ 5 phút) quay trên deployment: TA lớp 1 tạo lab sort-merge, sinh viên nộp 3 bài (hợp lệ, vi phạm, injection), các bài chuyển từ `queued` sang `completed`, TA xem hàng chờ có verdict, bằng chứng và mức trừ, phân quyền giữa các lớp, Publish bị chặn khi chưa duyệt, và tắt/bật worker để chứng minh chấm đúng một lần.
