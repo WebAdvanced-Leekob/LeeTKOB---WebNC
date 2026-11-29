@@ -185,7 +185,15 @@ export async function readCallLog(
   try {
     const content = await fs.readFile(logFilePath, 'utf-8');
     const lines = content.split('\n').filter((l) => l.trim().length > 0);
-    return lines.map((l) => JSON.parse(l) as CallLogEntry);
+    const entries: CallLogEntry[] = [];
+    for (const line of lines) {
+      try {
+        entries.push(JSON.parse(line) as CallLogEntry);
+      } catch {
+        // Skip a line torn by an interrupted append instead of failing every call.
+      }
+    }
+    return entries;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       return [];

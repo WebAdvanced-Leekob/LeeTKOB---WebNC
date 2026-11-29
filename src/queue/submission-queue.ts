@@ -95,6 +95,31 @@ export class SubmissionQueue {
   }
 
   /**
+   * Put jobs that a stopped or crashed worker left in 'processing' (with no
+   * stored result) back at the front of the queue. Call it when the single
+   * worker process starts, before it takes new jobs. storeResult stays
+   * idempotent, so a job that ends up running twice keeps one result.
+   */
+  async requeueStalled(): Promise<number> {
+    return this.updateState((state) => {
+      const stalled = Object.entries(state.statuses)
+        .filter(
+          ([id, status]) =>
+            status === 'processing' && !state.results[id] && state.jobs[id]
+        )
+        .map(([id]) => state.jobs[id]);
+      if (stalled.length === 0) {
+        return { result: 0, changed: false };
+      }
+      for (const job of stalled) {
+        state.statuses[job.submissionId] = 'queued';
+      }
+      state.queue.unshift(...stalled.map((job) => structuredClone(job)));
+      return { result: stalled.length, changed: true };
+    });
+  }
+
+  /**
    * Get submission job details by ID
    */
   async getJob(submissionId: string): Promise<SubmissionJob | null> {

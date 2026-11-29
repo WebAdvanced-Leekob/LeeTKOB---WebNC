@@ -323,4 +323,67 @@ describe('Judge worker pipeline', () => {
     expect(passItems).toHaveLength(1); // ceil(10 * 0.1) = 1
     expect(allItems).toHaveLength(6);
   });
+
+  it('completes the job with unsure verdicts for the TA when the constraint engine throws', async () => {
+    const { store, queue, worker, lab, job } = setup();
+    vi.mocked(evaluateSubmissionWithEngine).mockRejectedValue(
+      new Error("EACCES: permission denied, open '/app/call_log.jsonl'")
+    );
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await queue.enqueue(job);
+    worker.start();
+    await expect(worker.processNext()).resolves.toBe(true);
+    errorSpy.mockRestore();
+
+    expect(store.getSubmission(job.submissionId)).toMatchObject({
+      status: 'completed',
+      result,
+    });
+    expect(await queue.getStatus(job.submissionId)).toBe('completed');
+    expect(store.getReviewQueue(lab.id).items).toEqual([
+      expect.objectContaining({
+        submissionId: job.submissionId,
+        constraintId: 'C1',
+        verdict: 'unsure',
+        suggestedDeduction: 0,
+        status: 'pending',
+      }),
+    ]);
+  });
+
+  it('recovers a job left in processing by a crashed worker and stores one verdict set', async () => {
+    const { store, queue, worker, lab, job } = setup();
+    await queue.enqueue(job);
+    // The previous worker took the job and died before storing anything.
+    await queue.dequeue();
+    expect(await queue.getStatus(job.submissionId)).toBe('processing');
+
+    expect(await queue.requeueStalled()).toBe(1);
+    expect(await queue.requeueStalled()).toBe(0);
+    await worker.startAndDrain();
+
+    expect(await queue.getStatus(job.submissionId)).toBe('completed');
+    expect(await queue.getResults(job.submissionId)).toEqual([result]);
+    expect(store.getReviewQueue(lab.id).items).toHaveLength(1);
+  });
+
+  it('does not duplicate verdicts when a job runs twice after verdicts were saved', async () => {
+    const { store, queue, worker, lab, job } = setup();
+    await queue.enqueue(job);
+    // First run saves verdicts but dies before the queue records the result.
+    const storeResult = vi
+      .spyOn(queue, 'storeResult')
+      .mockRejectedValueOnce(new Error('killed'));
+    worker.start();
+    await expect(worker.processNext()).rejects.toThrow('killed');
+    storeResult.mockRestore();
+    expect(store.getReviewQueue(lab.id).items).toHaveLength(1);
+
+    expect(await queue.requeueStalled()).toBe(1);
+    await worker.startAndDrain();
+
+    expect(await queue.getResults(job.submissionId)).toEqual([result]);
+    expect(store.getReviewQueue(lab.id).items).toHaveLength(1);
+    expect(store.getSubmission(job.submissionId)?.status).toBe('completed');
+  });
 });

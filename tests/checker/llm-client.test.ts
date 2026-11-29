@@ -156,6 +156,43 @@ describe('LLM Client & Call Logger (Criterion 4 — 20 points)', () => {
       expect(logs[0].completionTokens).toBe(40);
     });
 
+    it('should keep the model verdict when the call log cannot be written', async () => {
+      // A regular file used as a directory makes every write under it fail.
+      const blocker = path.join(path.dirname(testLogPath), 'blocker-file');
+      await fs.writeFile(blocker, 'not a directory');
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const verdicts = await evaluateSemanticWithLlm({
+          statement: 'Implement recursive merge sort.',
+          constraints: [semanticConstraint],
+          sourceCode: sampleStudentCode,
+          callProvider: vi.fn().mockResolvedValue({
+            requestId: 'provider-req-log-fail',
+            rawOutput: JSON.stringify({
+              verdicts: [
+                { constraintId: 'C_MERGE_SORT', verdict: 'pass', evidence: [] },
+              ],
+            }),
+            promptTokens: 10,
+            completionTokens: 5,
+            latencyMs: 1,
+          }),
+          logFilePath: path.join(blocker, 'call_log.jsonl'),
+        });
+
+        expect(verdicts).toEqual([
+          expect.objectContaining({
+            constraintId: 'C_MERGE_SORT',
+            verdict: 'pass',
+          }),
+        ]);
+        expect(errorSpy).toHaveBeenCalled();
+      } finally {
+        errorSpy.mockRestore();
+        await fs.rm(blocker, { force: true });
+      }
+    });
+
     it('should detect semantic violation with exact evidence lines and maintain TA deduction', async () => {
       const violationStudentCode = [
         '#include <iostream>',

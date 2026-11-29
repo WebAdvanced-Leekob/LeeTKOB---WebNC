@@ -391,21 +391,26 @@ export async function evaluateSemanticWithLlm(
     (promptTokens / 1_000_000) * pricing.costPerMillionPromptTokens +
     (completionTokens / 1_000_000) * pricing.costPerMillionCompletionTokens;
 
-  await appendCallLog(
-    {
-      ...(labId !== undefined ? { labId } : {}),
-      requestId: providerResult.requestId,
-      model,
-      promptTokens,
-      completionTokens,
-      totalTokens,
-      latencyMs: providerResult.latencyMs,
-      costUsd,
-      sanitizedPrompt,
-      rawResponse: providerResult.rawOutput,
-    },
-    logFilePath
-  );
+  try {
+    await appendCallLog(
+      {
+        ...(labId !== undefined ? { labId } : {}),
+        requestId: providerResult.requestId,
+        model,
+        promptTokens,
+        completionTokens,
+        totalTokens,
+        latencyMs: providerResult.latencyMs,
+        costUsd,
+        sanitizedPrompt,
+        rawResponse: providerResult.rawOutput,
+      },
+      logFilePath
+    );
+  } catch (error) {
+    // The verdict is still valid; report the missing log line loudly.
+    console.error('[LLM Client] Failed to write call log:', error);
+  }
 
   // 4. Validate output against schema and verify evidence lines (never throw out to worker)
   try {
