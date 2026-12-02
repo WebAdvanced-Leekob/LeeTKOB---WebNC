@@ -47,3 +47,52 @@ jobs:
 
       - name: 4. Automated tests (Vitest)
         run: npm run test
+
+  eval-gate:
+    name: Eval Gate (Dev Set & Custom Cases)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies strictly
+        run: npm ci
+
+      - name: Guard against missing secrets on fork PRs
+        env:
+          DEPLOY_API_KEY: ${{ secrets.DEPLOY_API_KEY }}
+        run: |
+          if [ -z "$DEPLOY_API_KEY" ]; then
+            echo "::error::DEPLOY_API_KEY secret is unavailable (e.g., pull request from a fork). Real-model eval cannot run without secrets; blocking merge until a maintainer runs eval on an internal branch."
+            exit 1
+          fi
+
+      - name: Run checker on published dev-set (real model)
+        env:
+          MODEL_PROVIDER: deploy
+          DEPLOY_API_KEY: ${{ secrets.DEPLOY_API_KEY }}
+          DEPLOY_API_URL: https://api-cdn.deploy.com/api/v1/chat/completions
+          MODEL_NAME: deepseek-ai/deepseek-v4.1-flash-1017
+          MODEL_OFF: '0'
+        run: |
+          npm run checker -- --dataset dev-set --out /tmp/dev-predictions.jsonl
+          node dev-set/eval.mjs --data dev-set --predictions /tmp/dev-predictions.jsonl
+
+      - name: Run checker on custom-cases (real model)
+        env:
+          MODEL_PROVIDER: deploy
+          DEPLOY_API_KEY: ${{ secrets.DEPLOY_API_KEY }}
+          DEPLOY_API_URL: https://api-cdn.deploy.com/api/v1/chat/completions
+          MODEL_NAME: deepseek-ai/deepseek-v4.1-flash-1017
+          MODEL_OFF: '0'
+        run: |
+          npm run checker -- --dataset custom-cases --out /tmp/custom-predictions.jsonl
+          node dev-set/eval.mjs --data custom-cases --predictions /tmp/custom-predictions.jsonl
