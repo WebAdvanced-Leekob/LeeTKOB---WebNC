@@ -262,6 +262,51 @@ describe('Guardrails & First Limits (Criterion 5 — 10 points)', () => {
       expect(verdicts[0].unsureReason).toBe('evidence_mismatch');
     });
 
+    it('should fallback to unsure (evidence_mismatch) when right text is cited at the wrong line number', () => {
+      // Line 5 in sampleSourceCode is '        mergeSort(a, l, m);', line 4 is '        int m = l + (r - l) / 2;'
+      const outputWithWrongLineNumber = JSON.stringify({
+        verdicts: [
+          {
+            constraintId: 'C_SEMANTIC_01',
+            verdict: 'violation',
+            evidence: [{ line: 4, text: 'mergeSort(a, l, m);' }],
+          },
+        ],
+      });
+
+      const verdicts = validateModelOutput(
+        outputWithWrongLineNumber,
+        [semanticConstraint],
+        sampleSourceCode
+      );
+
+      expect(verdicts[0].verdict).toBe('unsure');
+      expect(verdicts[0].unsureReason).toBe('evidence_mismatch');
+      expect(verdicts[0].suggestedDeduction).toBe(0);
+    });
+
+    it('should fallback to unsure (evidence_mismatch) when violation has empty evidence array', () => {
+      const outputWithEmptyEvidence = JSON.stringify({
+        verdicts: [
+          {
+            constraintId: 'C_SEMANTIC_01',
+            verdict: 'violation',
+            evidence: [],
+          },
+        ],
+      });
+
+      const verdicts = validateModelOutput(
+        outputWithEmptyEvidence,
+        [semanticConstraint],
+        sampleSourceCode
+      );
+
+      expect(verdicts[0].verdict).toBe('unsure');
+      expect(verdicts[0].unsureReason).toBe('evidence_mismatch');
+      expect(verdicts[0].suggestedDeduction).toBe(0);
+    });
+
     it('should accept violation when evidence line and text match submitted code verbatim', () => {
       const outputWithValidEvidence = JSON.stringify({
         verdicts: [

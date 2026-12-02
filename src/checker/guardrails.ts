@@ -201,10 +201,17 @@ export function validateModelOutput(
         return createUnsureVerdict(constraint.id, 'evidence_mismatch');
       }
 
+      const normalizedEvidence: EvidenceLine[] = (
+        rawEvidence as EvidenceLine[]
+      ).map((item) => ({
+        line: item.line,
+        text: item.text,
+      }));
+
       return {
         constraintId: constraint.id,
         verdict: 'violation',
-        evidence: rawEvidence as EvidenceLine[],
+        evidence: normalizedEvidence,
         suggestedDeduction: constraint.deduction, // TA configured deduction strictly preserved
         unsureReason: null,
         decidedBy: 'llm',
