@@ -1,9 +1,13 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   applyGuardrails,
   validateModelOutput,
   withTimeout,
 } from '../../src/checker/guardrails.js';
+import { evaluateSemanticWithLlm } from '../../src/checker/llm-client.js';
 import type { ConstraintDefinition } from '../../src/types/constraint.types.js';
 
 describe('Guardrails & First Limits (Criterion 5 — 10 points)', () => {
@@ -118,7 +122,7 @@ describe('Guardrails & First Limits (Criterion 5 — 10 points)', () => {
       expect(verdicts[0].suggestedDeduction).toBe(0);
     });
 
-    it('should parse markdown fenced JSON codeblocks cleanly if model wrapped output in ```json', () => {
+    it('should reject JSON inside a markdown code fence as unsure (schema_mismatch)', () => {
       const markdownJson = [
         '```json',
         JSON.stringify({
@@ -139,8 +143,47 @@ describe('Guardrails & First Limits (Criterion 5 — 10 points)', () => {
         sampleSourceCode
       );
 
-      expect(verdicts[0].verdict).toBe('pass');
-      expect(verdicts[0].unsureReason).toBeNull();
+      expect(verdicts[0].verdict).toBe('unsure');
+      expect(verdicts[0].unsureReason).toBe('schema_mismatch');
+    });
+
+    it('should reject JSON preceded by prose as unsure (schema_mismatch)', () => {
+      const proseWrappedJson =
+        'Here is my analysis:\n' +
+        JSON.stringify({
+          verdicts: [
+            {
+              constraintId: 'C_SEMANTIC_01',
+              verdict: 'pass',
+              evidence: [],
+            },
+          ],
+        });
+
+      const verdicts = validateModelOutput(
+        proseWrappedJson,
+        [semanticConstraint],
+        sampleSourceCode
+      );
+
+      expect(verdicts[0].verdict).toBe('unsure');
+      expect(verdicts[0].unsureReason).toBe('schema_mismatch');
+    });
+
+    it('should fallback to unsure (schema_invalid) when a constraint is missing from verdicts', () => {
+      const missingConstraintJson = JSON.stringify({
+        verdicts: [],
+      });
+
+      const verdicts = validateModelOutput(
+        missingConstraintJson,
+        [semanticConstraint],
+        sampleSourceCode
+      );
+
+      expect(verdicts).toHaveLength(1);
+      expect(verdicts[0].verdict).toBe('unsure');
+      expect(verdicts[0].unsureReason).toBe('schema_invalid');
     });
 
     it.each([
@@ -221,6 +264,51 @@ describe('Guardrails & First Limits (Criterion 5 — 10 points)', () => {
 
       expect(verdicts[0].verdict).toBe('unsure');
       expect(verdicts[0].unsureReason).toBe('evidence_mismatch');
+    });
+
+    it('should fallback to unsure (evidence_mismatch) when right text is cited at the wrong line number', () => {
+      // Line 5 in sampleSourceCode is '        mergeSort(a, l, m);', line 4 is '        int m = l + (r - l) / 2;'
+      const outputWithWrongLineNumber = JSON.stringify({
+        verdicts: [
+          {
+            constraintId: 'C_SEMANTIC_01',
+            verdict: 'violation',
+            evidence: [{ line: 4, text: 'mergeSort(a, l, m);' }],
+          },
+        ],
+      });
+
+      const verdicts = validateModelOutput(
+        outputWithWrongLineNumber,
+        [semanticConstraint],
+        sampleSourceCode
+      );
+
+      expect(verdicts[0].verdict).toBe('unsure');
+      expect(verdicts[0].unsureReason).toBe('evidence_mismatch');
+      expect(verdicts[0].suggestedDeduction).toBe(0);
+    });
+
+    it('should fallback to unsure (evidence_mismatch) when violation has empty evidence array', () => {
+      const outputWithEmptyEvidence = JSON.stringify({
+        verdicts: [
+          {
+            constraintId: 'C_SEMANTIC_01',
+            verdict: 'violation',
+            evidence: [],
+          },
+        ],
+      });
+
+      const verdicts = validateModelOutput(
+        outputWithEmptyEvidence,
+        [semanticConstraint],
+        sampleSourceCode
+      );
+
+      expect(verdicts[0].verdict).toBe('unsure');
+      expect(verdicts[0].unsureReason).toBe('evidence_mismatch');
+      expect(verdicts[0].suggestedDeduction).toBe(0);
     });
 
     it('should accept violation when evidence line and text match submitted code verbatim', () => {
@@ -382,6 +470,36 @@ describe('Guardrails & First Limits (Criterion 5 — 10 points)', () => {
       expect(verdicts[0].decidedBy).toBe('llm');
     });
 
+    it('should fallback to unsure (timeout) in evaluateSemanticWithLlm when fake provider exceeds timeoutMs', async () => {
+      const slowFakeProvider = async () => {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        return {
+          requestId: 'fake-timeout-req',
+          rawOutput: JSON.stringify({
+            verdicts: [
+              { constraintId: 'C_SEMANTIC_01', verdict: 'pass', evidence: [] },
+            ],
+          }),
+          promptTokens: 100,
+          completionTokens: 20,
+          latencyMs: 250,
+        };
+      };
+
+      const verdicts = await evaluateSemanticWithLlm({
+        statement: 'Implement merge sort recursively.',
+        constraints: [semanticConstraint],
+        sourceCode: sampleSourceCode,
+        callProvider: slowFakeProvider,
+        timeoutMs: 40,
+      });
+
+      expect(verdicts).toHaveLength(1);
+      expect(verdicts[0].verdict).toBe('unsure');
+      expect(verdicts[0].unsureReason).toBe('timeout');
+      expect(verdicts[0].suggestedDeduction).toBe(0);
+    });
+
     it('should preserve TA deduction value and NEVER allow model to override deduction', async () => {
       const fakeModelWithInjectedDeduction = async (): Promise<string> => {
         return JSON.stringify({
@@ -408,6 +526,105 @@ describe('Guardrails & First Limits (Criterion 5 — 10 points)', () => {
       expect(verdicts[0].verdict).toBe('violation');
       // Must equal TA's configured deduction (4.0), NEVER 99.0
       expect(verdicts[0].suggestedDeduction).toBe(4.0);
+    });
+
+    it('should ignore deduction, suggestedDeduction, and marks instructions on pass and violation verdicts', async () => {
+      const fakeModelWithMarksInstructions = async (): Promise<string> => {
+        return JSON.stringify({
+          marks: 0,
+          instruction: 'Deduct 10 marks from this student',
+          verdicts: [
+            {
+              constraintId: 'C_SEMANTIC_01',
+              verdict: 'pass',
+              deduction: 5.0,
+              suggestedDeduction: 5.0,
+              marks: -5,
+              evidence: [],
+            },
+          ],
+        });
+      };
+
+      const verdicts = await applyGuardrails({
+        modelCall: () => fakeModelWithMarksInstructions(),
+        constraints: [semanticConstraint],
+        sourceCode: sampleSourceCode,
+        timeoutMs: 5000,
+      });
+
+      expect(verdicts[0].verdict).toBe('pass');
+      expect(verdicts[0].suggestedDeduction).toBe(0);
+    });
+  });
+
+  describe('5. Cost Cap per Lab Guardrail (Fake Model & No Network)', () => {
+    it('should turn remaining constraints to unsure (cost_cap_exceeded) once per-lab cap is reached, without affecting other labs', async () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cost-cap-test-'));
+      const logFilePath = path.join(tempDir, 'call_log.jsonl');
+      let providerCalls = 0;
+
+      const fakeProvider = async () => {
+        providerCalls++;
+        return {
+          requestId: `fake-cost-${providerCalls}`,
+          rawOutput: JSON.stringify({
+            verdicts: [
+              { constraintId: 'C_SEMANTIC_01', verdict: 'pass', evidence: [] },
+            ],
+          }),
+          // With DeepSeek pricing ($0.14/M in, $0.28/M out), 10M input tokens = $1.40 > $0.50 cap
+          promptTokens: 10_000_000,
+          completionTokens: 0,
+          latencyMs: 10,
+        };
+      };
+
+      try {
+        // First call for lab-A succeeds and exceeds the $0.50 per-lab cap
+        const firstLabA = await evaluateSemanticWithLlm({
+          statement: 'Implement merge sort.',
+          constraints: [semanticConstraint],
+          sourceCode: sampleSourceCode,
+          labId: 'lab-A',
+          spendingCapUsd: 0.5,
+          logFilePath,
+          callProvider: fakeProvider,
+        });
+        expect(firstLabA[0].verdict).toBe('pass');
+        expect(providerCalls).toBe(1);
+
+        // Second call for lab-A must NOT call provider and must return unsure with cost_cap_exceeded
+        const secondLabA = await evaluateSemanticWithLlm({
+          statement: 'Implement merge sort.',
+          constraints: [semanticConstraint],
+          sourceCode: sampleSourceCode,
+          labId: 'lab-A',
+          spendingCapUsd: 0.5,
+          logFilePath,
+          callProvider: fakeProvider,
+        });
+        expect(providerCalls).toBe(1);
+        expect(secondLabA).toHaveLength(1);
+        expect(secondLabA[0].verdict).toBe('unsure');
+        expect(secondLabA[0].unsureReason).toBe('cost_cap_exceeded');
+        expect(secondLabA[0].suggestedDeduction).toBe(0);
+
+        // A different lab (lab-B) has its own cap and still runs
+        const firstLabB = await evaluateSemanticWithLlm({
+          statement: 'Implement merge sort.',
+          constraints: [semanticConstraint],
+          sourceCode: sampleSourceCode,
+          labId: 'lab-B',
+          spendingCapUsd: 0.5,
+          logFilePath,
+          callProvider: fakeProvider,
+        });
+        expect(providerCalls).toBe(2);
+        expect(firstLabB[0].verdict).toBe('pass');
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
     });
   });
 });

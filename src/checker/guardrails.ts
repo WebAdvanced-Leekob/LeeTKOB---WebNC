@@ -42,35 +42,19 @@ export function withTimeout<T>(
   });
 
   return Promise.race([
-    promise.then((res) => {
+    promise.finally(() => {
       clearTimeout(timerId);
-      return res;
     }),
     timeoutPromise,
   ]);
 }
 
 /**
- * Extracts clean JSON string from model response, safely stripping markdown
- * code fences (e.g. ```json ... ```) if present.
+ * Parses strict raw JSON from model output without stripping code fences or prose.
+ * Any markdown code fence or leading/trailing prose must fail JSON.parse and become unsure.
  */
-export function extractJsonFromOutput(rawOutput: string): string {
-  const trimmed = rawOutput.trim();
-
-  // If wrapped in markdown code fence: ```json ... ```
-  const fenceMatch = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  if (fenceMatch && fenceMatch[1]) {
-    return fenceMatch[1].trim();
-  }
-
-  // Find first { and last }
-  const firstBrace = trimmed.indexOf('{');
-  const lastBrace = trimmed.lastIndexOf('}');
-  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-    return trimmed.slice(firstBrace, lastBrace + 1);
-  }
-
-  return trimmed;
+export function parseStrictModelJson(rawOutput: string): unknown {
+  return JSON.parse(rawOutput.trim());
 }
 
 /**
@@ -145,13 +129,12 @@ export function validateModelOutput(
   const sourceLines = sourceCode.split(/\r?\n/);
   const commentStrippedLines =
     stripCommentsPreservingLines(sourceCode).split(/\r?\n/);
-  const cleanJson = extractJsonFromOutput(rawOutput);
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(cleanJson);
+    parsed = parseStrictModelJson(rawOutput);
   } catch {
-    // Schema mismatch: model output could not be parsed as valid JSON
+    // Schema mismatch: model output could not be parsed as strict JSON (e.g., invalid JSON, code fence, or prose)
     return constraints.map((c) => createUnsureVerdict(c.id, 'schema_mismatch'));
   }
 
@@ -217,11 +200,21 @@ export function validateModelOutput(
         return createUnsureVerdict(constraint.id, 'evidence_mismatch');
       }
 
+      const normalizedEvidence: EvidenceLine[] = (
+        rawEvidence as EvidenceLine[]
+      ).map((item) => ({
+        line: item.line,
+        text: item.text,
+      }));
+
       return {
         constraintId: constraint.id,
         verdict: 'violation',
-        evidence: rawEvidence as EvidenceLine[],
-        suggestedDeduction: constraint.deduction, // TA configured deduction strictly preserved
+        evidence: normalizedEvidence,
+        suggestedDeduction: resolveTaDeduction(
+          'violation',
+          constraint.deduction
+        ),
         unsureReason: null,
         decidedBy: 'llm',
       };
@@ -232,7 +225,7 @@ export function validateModelOutput(
         constraintId: constraint.id,
         verdict: 'pass',
         evidence: [],
-        suggestedDeduction: 0,
+        suggestedDeduction: resolveTaDeduction('pass', constraint.deduction),
         unsureReason: null,
         decidedBy: 'llm',
       };
@@ -241,6 +234,17 @@ export function validateModelOutput(
     // Default: model returned unsure
     return createUnsureVerdict(constraint.id, 'model_unsure');
   });
+}
+
+/**
+ * Resolves the deduction strictly from the TA-configured value; any marks or
+ * deduction fields emitted by the model are never consulted.
+ */
+export function resolveTaDeduction(
+  verdict: Verdict,
+  taDeduction: number
+): number {
+  return verdict === 'violation' ? taDeduction : 0;
 }
 
 function createUnsureVerdict(

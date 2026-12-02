@@ -1,0 +1,5 @@
+# Require human code owner review on tests, CI/CD workflows, and evaluation datasets
+/tests/ @USThienPhu
+/.github/ @USThienPhu
+/dev-set/ @USThienPhu
+/custom-cases/ @USThienPhu

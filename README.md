@@ -20,6 +20,7 @@
 
 ### 2.1. Cấu hình mô hình
 * **Nhà cung cấp (Provider):** Deploy API OpenAI-compatible (`https://api-cdn.deploy.com/api/v1/chat/completions`, hỗ trợ fallback Google Gemini REST API)
+* **Model Host (dùng cho held-out container proxy):** `api-cdn.deploy.com` (hoặc `generativelanguage.googleapis.com` nếu `MODEL_PROVIDER=gemini`)
 * **Tên mô hình (Model Name):** `deepseek-ai/deepseek-v4.1-flash-1017`
 * **Đơn giá niêm yết (Pricing):**
   * **Input (Prompt tokens):** \$0.14 / 1,000,000 tokens
