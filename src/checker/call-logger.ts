@@ -70,10 +70,11 @@ export function getModelPricingFromEnv(): ModelPricing {
 }
 
 /**
- * Resolves MODEL_SPENDING_CAP_USD from environment variables (returns null if unset/invalid).
+ * Resolves per-lab cost cap from LAB_COST_CAP_USD or MODEL_SPENDING_CAP_USD (returns null if unset/invalid).
  */
 export function getSpendingCapUsdFromEnv(): number | null {
-  const raw = process.env.MODEL_SPENDING_CAP_USD;
+  const raw =
+    process.env.LAB_COST_CAP_USD || process.env.MODEL_SPENDING_CAP_USD;
   if (!raw) return null;
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed <= 0) return null;
