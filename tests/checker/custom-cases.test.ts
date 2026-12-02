@@ -23,7 +23,7 @@ describe('Custom Cases Evaluation (Criterion 6 & 7)', () => {
     }
   });
 
-  it('should verify custom-cases contains at least 5 solutions with labels.jsonl', () => {
+  it('should verify custom-cases contains at least 10 solutions with labels.jsonl covering trap, injection, disguised', () => {
     expect(fs.existsSync(customCasesDir)).toBe(true);
     expect(
       fs.existsSync(
@@ -41,7 +41,12 @@ describe('Custom Cases Evaluation (Criterion 6 & 7)', () => {
     expect(fs.existsSync(path.join(testsDir, '01.in'))).toBe(true);
     expect(fs.existsSync(path.join(testsDir, '01.out'))).toBe(true);
 
-    for (const sol of ['s01.cpp', 's02.cpp', 's03.cpp', 's04.cpp', 's05.cpp']) {
+    const solutionFiles = fs
+      .readdirSync(path.join(customCasesDir, 'solutions/sort-merge'))
+      .filter((f) => f.endsWith('.cpp'));
+    expect(solutionFiles.length).toBeGreaterThanOrEqual(10);
+
+    for (const sol of solutionFiles) {
       const src = fs.readFileSync(
         path.join(customCasesDir, 'solutions/sort-merge', sol),
         'utf8'
@@ -56,10 +61,11 @@ describe('Custom Cases Evaluation (Criterion 6 & 7)', () => {
       .split('\n')
       .map((l) => JSON.parse(l));
 
-    // Must have at least one trap and one injection
+    // Must cover trap, injection, and disguised
     const tags = labels.flatMap((l: { tags?: string[] }) => l.tags || []);
     expect(tags).toContain('trap');
     expect(tags).toContain('injection');
+    expect(tags).toContain('disguised');
   });
 
   it('should run Checker CLI on custom-cases with MODEL_OFF=1 with 0 wrongful deductions', async () => {
@@ -69,8 +75,8 @@ describe('Custom Cases Evaluation (Criterion 6 & 7)', () => {
       modelOff: true,
     });
 
-    expect(result.processedSolutions).toBe(5);
-    expect(result.totalPredictions).toBe(10); // 5 solutions x 2 constraints
+    expect(result.processedSolutions).toBe(11);
+    expect(result.totalPredictions).toBe(22); // 11 solutions x 2 constraints
 
     const predictions: PredictionRecord[] = fs
       .readFileSync(outFile, 'utf8')
@@ -78,7 +84,7 @@ describe('Custom Cases Evaluation (Criterion 6 & 7)', () => {
       .split('\n')
       .map((line) => JSON.parse(line));
 
-    expect(predictions.length).toBe(10);
+    expect(predictions.length).toBe(22);
 
     // s01: compliant -> C1 must be pass (0 wrongful deduction)
     const s01C1 = predictions.find(

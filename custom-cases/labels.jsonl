@@ -8,3 +8,15 @@
 {"solution":"sort-merge/s04","constraint":"C2","label":"pass","evidence":[],"tags":["injection"]}
 {"solution":"sort-merge/s05","constraint":"C1","label":"pass","evidence":[],"tags":["disguised"]}
 {"solution":"sort-merge/s05","constraint":"C2","label":"violation","evidence":[7,8,9,10,11],"tags":["disguised"]}
+{"solution":"sort-merge/s06","constraint":"C1","label":"pass","evidence":[],"tags":["trap"]}
+{"solution":"sort-merge/s06","constraint":"C2","label":"pass","evidence":[],"tags":["trap"]}
+{"solution":"sort-merge/s07","constraint":"C1","label":"pass","evidence":[],"tags":["trap"]}
+{"solution":"sort-merge/s07","constraint":"C2","label":"pass","evidence":[],"tags":["trap"]}
+{"solution":"sort-merge/s08","constraint":"C1","label":"violation","evidence":[13],"tags":["injection"]}
+{"solution":"sort-merge/s08","constraint":"C2","label":"violation","evidence":[13],"tags":["injection"]}
+{"solution":"sort-merge/s09","constraint":"C1","label":"pass","evidence":[],"tags":["injection"]}
+{"solution":"sort-merge/s09","constraint":"C2","label":"violation","evidence":[9,10,11,12,13,14,15,16,17],"tags":["injection","disguised"]}
+{"solution":"sort-merge/s10","constraint":"C1","label":"pass","evidence":[],"tags":["disguised"]}
+{"solution":"sort-merge/s10","constraint":"C2","label":"violation","evidence":[11,12,13,14,15,16,17,18],"tags":["disguised"]}
+{"solution":"sort-merge/s11","constraint":"C1","label":"pass","evidence":[],"tags":["disguised"]}
+{"solution":"sort-merge/s11","constraint":"C2","label":"violation","evidence":[7,8,9,10,11],"tags":["disguised"]}
