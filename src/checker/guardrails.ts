@@ -42,9 +42,8 @@ export function withTimeout<T>(
   });
 
   return Promise.race([
-    promise.then((res) => {
+    promise.finally(() => {
       clearTimeout(timerId);
-      return res;
     }),
     timeoutPromise,
   ]);

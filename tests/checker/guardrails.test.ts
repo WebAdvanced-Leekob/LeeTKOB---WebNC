@@ -4,6 +4,7 @@ import {
   validateModelOutput,
   withTimeout,
 } from '../../src/checker/guardrails.js';
+import { evaluateSemanticWithLlm } from '../../src/checker/llm-client.js';
 import type { ConstraintDefinition } from '../../src/types/constraint.types.js';
 
 describe('Guardrails & First Limits (Criterion 5 — 10 points)', () => {
@@ -464,6 +465,36 @@ describe('Guardrails & First Limits (Criterion 5 — 10 points)', () => {
       expect(verdicts[0].verdict).toBe('unsure');
       expect(verdicts[0].unsureReason).toBe('timeout');
       expect(verdicts[0].decidedBy).toBe('llm');
+    });
+
+    it('should fallback to unsure (timeout) in evaluateSemanticWithLlm when fake provider exceeds timeoutMs', async () => {
+      const slowFakeProvider = async () => {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        return {
+          requestId: 'fake-timeout-req',
+          rawOutput: JSON.stringify({
+            verdicts: [
+              { constraintId: 'C_SEMANTIC_01', verdict: 'pass', evidence: [] },
+            ],
+          }),
+          promptTokens: 100,
+          completionTokens: 20,
+          latencyMs: 250,
+        };
+      };
+
+      const verdicts = await evaluateSemanticWithLlm({
+        statement: 'Implement merge sort recursively.',
+        constraints: [semanticConstraint],
+        sourceCode: sampleSourceCode,
+        callProvider: slowFakeProvider,
+        timeoutMs: 40,
+      });
+
+      expect(verdicts).toHaveLength(1);
+      expect(verdicts[0].verdict).toBe('unsure');
+      expect(verdicts[0].unsureReason).toBe('timeout');
+      expect(verdicts[0].suggestedDeduction).toBe(0);
     });
 
     it('should preserve TA deduction value and NEVER allow model to override deduction', async () => {

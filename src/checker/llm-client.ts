@@ -287,7 +287,7 @@ export async function evaluateSemanticWithLlm(
     apiKey,
     callProvider,
     logFilePath = process.env.CALL_LOG_PATH || DEFAULT_CALL_LOG_PATH,
-    timeoutMs = 30000,
+    timeoutMs = Number(process.env.LLM_TIMEOUT_MS) || 30000,
   } = params;
 
   // Filter semantic constraints (hard rules handle ban-list constraints)
