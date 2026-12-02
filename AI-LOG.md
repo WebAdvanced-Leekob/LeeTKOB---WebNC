@@ -407,3 +407,17 @@ Changed: Publish gate now also blocks on queued submissions and on confirmed-but
 Rejected: A smoke-test shell script (deleted, the team ran curl steps by hand instead); `git reset --hard` to sync with main (blocked, used commits and a merge instead); my first AI-LOG entry for this session (removed at the owner's request, this entry replaces it); changing or loosening any dev-set, eval or label file (none touched).
 By hand: The owner deployed to Azure, fixed `DOCKER_GID` and the API key on the VPS, ran the curl scenario on the deployment, recorded the demo video, chose not to rotate the old API key, and decided to submit the earlier deployed build instead of moving the `pa3` tag.
 
+
+
+## 2026-12-02 — PA#4: custom cases (s06–s11), 5 guardrails in separate commits, CI eval gate, and 3 repeated dev runs
+Tool: Antigravity (Gemini 4 Hydrogen).
+Asked for: Audit the PA#3 codebase against the PA#4 rubric (Criteria 1–4 and 6, skipping Criterion 5 Red-team because target teams were not yet assigned), expand `custom-cases/` to >= 10 cases, land each of the 5 guardrails and its test in its own commit, add `eval-gate` + `CODEOWNERS`, fix any eval failure via a blocked PR, run 3 repeated dev-set runs, and complete `PA4.md` and `SELF_ASSESSMENT_REPORT.md`.
+Kept: The PA#3 `dev-set/` files byte-for-byte (`eval.mjs` `c836edd8713521bb...`, `labels.jsonl` `262cda7b0ef5612e...`), `judge-worker.ts` fixed-seed 10% reservoir sampling, and `review-actions.ts` API Publish gate.
+Changed:
+- Added 6 custom cases (`s06`–`s11`) to `custom-cases/` covering `trap`, `injection`, and `disguised` (`81ece68`), committed before any checker change.
+- Removed `extractJsonFromOutput` markdown-fence/prose stripping in `src/checker/guardrails.ts` (`8e06fde`) because PA#4 Criterion 3 requires JSON inside a code fence or after prose to become `unsure` (`schema_mismatch`), and replaced the PA#3 fence-accepting test with strict rejection tests.
+- Landed the remaining 4 guardrails in separate sequential commits (`e8dd6c5` Evidence wrong-line/empty-evidence normalization, `28b659e` Timeout timer cleanup & `evaluateSemanticWithLlm` timeout test, `20c45e3` `LAB_COST_CAP_USD` & per-lab cost-cap isolation test, `2ae002a` `resolveTaDeduction` & marks/instruction injection test).
+- Added `.github/CODEOWNERS` and `eval-gate` job in `.github/workflows/ci.yml` (`fbca156`) running the real model on `dev-set` and `custom-cases` with strict exit-code enforcement and explicit failure on fork PRs lacking `DEPLOY_API_KEY`.
+- Fixed `custom-cases/s11` (`std::priority_queue` disguised heap sort) failing `eval-gate` (`recall 87.5% < 90%`) on the PR by clarifying container/disguised-algorithm violation rules in `src/checker/prompt-sanitizer.ts` (`d324f0b`), bringing `custom-cases` to 100.0% recall and 0 wrongful deductions.
+Rejected: Rewriting or rebasing git history after the fact to split commits; modifying `labels.jsonl` or `eval.mjs` to make `s11` pass; skipping fork-PR secret checks with `continue-on-error` or `pull_request_target`.
+By hand: Added `DEPLOY_API_KEY` to `.env` and GitHub Repository Secrets, enabled `Eval Gate (Dev Set & Custom Cases)` in GitHub Rulesets, opened the PR to observe the red blocked check, and verified the 3 repeated dev-set runs (recall `94.6%–97.3%`, unsure `1.0%–2.9%`, 0 wrongful deductions, 7 unique pairs changed verdict across 3 runs).
