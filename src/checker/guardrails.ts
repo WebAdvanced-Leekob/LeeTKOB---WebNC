@@ -211,7 +211,10 @@ export function validateModelOutput(
         constraintId: constraint.id,
         verdict: 'violation',
         evidence: normalizedEvidence,
-        suggestedDeduction: constraint.deduction, // TA configured deduction strictly preserved
+        suggestedDeduction: resolveTaDeduction(
+          'violation',
+          constraint.deduction
+        ),
         unsureReason: null,
         decidedBy: 'llm',
       };
@@ -222,7 +225,7 @@ export function validateModelOutput(
         constraintId: constraint.id,
         verdict: 'pass',
         evidence: [],
-        suggestedDeduction: 0,
+        suggestedDeduction: resolveTaDeduction('pass', constraint.deduction),
         unsureReason: null,
         decidedBy: 'llm',
       };
@@ -231,6 +234,17 @@ export function validateModelOutput(
     // Default: model returned unsure
     return createUnsureVerdict(constraint.id, 'model_unsure');
   });
+}
+
+/**
+ * Resolves the deduction strictly from the TA-configured value; any marks or
+ * deduction fields emitted by the model are never consulted.
+ */
+export function resolveTaDeduction(
+  verdict: Verdict,
+  taDeduction: number
+): number {
+  return verdict === 'violation' ? taDeduction : 0;
 }
 
 function createUnsureVerdict(

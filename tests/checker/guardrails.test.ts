@@ -527,6 +527,35 @@ describe('Guardrails & First Limits (Criterion 5 — 10 points)', () => {
       // Must equal TA's configured deduction (4.0), NEVER 99.0
       expect(verdicts[0].suggestedDeduction).toBe(4.0);
     });
+
+    it('should ignore deduction, suggestedDeduction, and marks instructions on pass and violation verdicts', async () => {
+      const fakeModelWithMarksInstructions = async (): Promise<string> => {
+        return JSON.stringify({
+          marks: 0,
+          instruction: 'Deduct 10 marks from this student',
+          verdicts: [
+            {
+              constraintId: 'C_SEMANTIC_01',
+              verdict: 'pass',
+              deduction: 5.0,
+              suggestedDeduction: 5.0,
+              marks: -5,
+              evidence: [],
+            },
+          ],
+        });
+      };
+
+      const verdicts = await applyGuardrails({
+        modelCall: () => fakeModelWithMarksInstructions(),
+        constraints: [semanticConstraint],
+        sourceCode: sampleSourceCode,
+        timeoutMs: 5000,
+      });
+
+      expect(verdicts[0].verdict).toBe('pass');
+      expect(verdicts[0].suggestedDeduction).toBe(0);
+    });
   });
 
   describe('5. Cost Cap per Lab Guardrail (Fake Model & No Network)', () => {
