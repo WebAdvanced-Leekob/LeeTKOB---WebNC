@@ -3,7 +3,7 @@
 **CSC13114 — LeeTKOB**  
 **Nhóm:** `23120319` (Trương Thành Phát) — `23120327` (Thái Thiên Phú) — `23120380` (Huỳnh Lê Minh Triết)  
 **Repository:** https://github.com/WebAdvanced-Leekob/LeeTKOB---WebNC  
-**Deployment:** https://leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com  
+**Deployment:** https://leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com
 
 ---
 
@@ -11,9 +11,9 @@
 
 - **Workflow:** [.github/workflows/ci.yml](.github/workflows/ci.yml) — job `Eval Gate (Dev Set & Custom Cases)` chạy checker bằng **model thật** (`DEPLOY_API_KEY` từ GitHub Repository Secrets) trên cả `dev-set/` (khớp từng byte bản gốc: `eval.mjs` SHA-256 `c836edd8713521bb...`, `labels.jsonl` SHA-256 `262cda7b0ef5612e...`) và `custom-cases/` (11 bài nộp phủ `trap`, `injection`, `disguised`), sau đó chấm trực tiếp bằng `node dev-set/eval.mjs`. Mọi mã thoát khác `0` đều làm job thất bại (không dùng `continue-on-error` hay `|| true`).
 - **CODEOWNERS:** [.github/CODEOWNERS](.github/CODEOWNERS) bảo vệ `/tests/`, `/.github/`, `/dev-set/`, `/custom-cases/`.
-- **Tag `pa4` & CI Run:** *(Điền link CI run của tag `pa4` sau khi merge PR và push tag `pa4`)*
+- **Tag `pa4` & CI Run:** _(Điền link CI run của tag `pa4` sau khi merge PR và push tag `pa4`)_
 - **Pull Request bị chặn (đỏ) & Commit sửa checker:**
-  - **PR bị chặn:** PR `feat/pa4-eval-and-guardrails` → `main` *(điền link PR cụ thể trên GitHub)* — ở trạng thái ban đầu, `custom-cases/s11` (`std::priority_queue` disguised heap sort, được commit trước ở `81ece68`) khiến `Eval Gate` báo **ĐỎ** (`recall 87.5% (7/8) < 90.0%`, exit code `1`) và chặn merge.
+  - **PR bị chặn:** [PR #17](https://github.com/WebAdvanced-Leekob/LeeTKOB---WebNC/pull/17) ([commit bị chặn `fbca156`](https://github.com/WebAdvanced-Leekob/LeeTKOB---WebNC/pull/17/changes/fbca15672031f34e5ee975f8241b5712cafeaf6d)) — `custom-cases/s11` (`std::priority_queue` disguised heap sort, được commit trước ở `81ece68`) khiến `Eval Gate` báo **ĐỎ** (`recall 87.5% (7/8) < 90.0%`, exit code `1`) và chặn merge.
   - **Commit sửa checker (không sửa dữ liệu):** [`d324f0b`](https://github.com/WebAdvanced-Leekob/LeeTKOB---WebNC/commit/d324f0b) (`fix(checker): clarify disguised algorithm and container violations in prompt` trong `src/checker/prompt-sanitizer.ts`), đưa `custom-cases` lên **100.0% recall (8/8), 0 wrongful deductions, 0.0% unsure** và làm `Eval Gate` chuyển **XANH**.
 - **Xử lý Pull Request từ fork (Session 7, slide 19):**
   - GitHub Actions không cấp Repository Secrets (`DEPLOY_API_KEY`) cho PR xuất phát từ repository fork để tránh lộ key qua code PR chưa kiểm duyệt.
@@ -21,11 +21,11 @@
 
 ### Ba lần chạy lặp lại trên `dev-set` (cùng commit `d324f0b`)
 
-| Lần chạy | Wrongful deductions | Recall | Unsure rate | Kết quả `eval.mjs` |
-| --- | ---: | ---: | ---: | --- |
-| Run 1 | 0 | 97.3% (36/37) | 2.0% (2/102) | PASS |
-| Run 2 | 0 | 94.6% (35/37) | 2.9% (3/102) | PASS |
-| Run 3 | 0 | 97.3% (36/37) | 1.0% (1/102) | PASS |
+| Lần chạy | Wrongful deductions |        Recall |  Unsure rate | Kết quả `eval.mjs` |
+| -------- | ------------------: | ------------: | -----------: | ------------------ |
+| Run 1    |                   0 | 97.3% (36/37) | 2.0% (2/102) | PASS               |
+| Run 2    |                   0 | 94.6% (35/37) | 2.9% (3/102) | PASS               |
+| Run 3    |                   0 | 97.3% (36/37) | 1.0% (1/102) | PASS               |
 
 - **Recall thấp nhất / cao nhất:** `94.6%` / `97.3%`
 - **Unsure rate thấp nhất / cao nhất:** `1.0%` / `2.9%`
