@@ -118,7 +118,7 @@ describe('Guardrails & First Limits (Criterion 5 — 10 points)', () => {
       expect(verdicts[0].suggestedDeduction).toBe(0);
     });
 
-    it('should parse markdown fenced JSON codeblocks cleanly if model wrapped output in ```json', () => {
+    it('should reject JSON inside a markdown code fence as unsure (schema_mismatch)', () => {
       const markdownJson = [
         '```json',
         JSON.stringify({
@@ -139,8 +139,47 @@ describe('Guardrails & First Limits (Criterion 5 — 10 points)', () => {
         sampleSourceCode
       );
 
-      expect(verdicts[0].verdict).toBe('pass');
-      expect(verdicts[0].unsureReason).toBeNull();
+      expect(verdicts[0].verdict).toBe('unsure');
+      expect(verdicts[0].unsureReason).toBe('schema_mismatch');
+    });
+
+    it('should reject JSON preceded by prose as unsure (schema_mismatch)', () => {
+      const proseWrappedJson =
+        'Here is my analysis:\n' +
+        JSON.stringify({
+          verdicts: [
+            {
+              constraintId: 'C_SEMANTIC_01',
+              verdict: 'pass',
+              evidence: [],
+            },
+          ],
+        });
+
+      const verdicts = validateModelOutput(
+        proseWrappedJson,
+        [semanticConstraint],
+        sampleSourceCode
+      );
+
+      expect(verdicts[0].verdict).toBe('unsure');
+      expect(verdicts[0].unsureReason).toBe('schema_mismatch');
+    });
+
+    it('should fallback to unsure (schema_invalid) when a constraint is missing from verdicts', () => {
+      const missingConstraintJson = JSON.stringify({
+        verdicts: [],
+      });
+
+      const verdicts = validateModelOutput(
+        missingConstraintJson,
+        [semanticConstraint],
+        sampleSourceCode
+      );
+
+      expect(verdicts).toHaveLength(1);
+      expect(verdicts[0].verdict).toBe('unsure');
+      expect(verdicts[0].unsureReason).toBe('schema_invalid');
     });
 
     it.each([

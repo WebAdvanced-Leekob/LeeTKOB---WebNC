@@ -51,26 +51,11 @@ export function withTimeout<T>(
 }
 
 /**
- * Extracts clean JSON string from model response, safely stripping markdown
- * code fences (e.g. ```json ... ```) if present.
+ * Parses strict raw JSON from model output without stripping code fences or prose.
+ * Any markdown code fence or leading/trailing prose must fail JSON.parse and become unsure.
  */
-export function extractJsonFromOutput(rawOutput: string): string {
-  const trimmed = rawOutput.trim();
-
-  // If wrapped in markdown code fence: ```json ... ```
-  const fenceMatch = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  if (fenceMatch && fenceMatch[1]) {
-    return fenceMatch[1].trim();
-  }
-
-  // Find first { and last }
-  const firstBrace = trimmed.indexOf('{');
-  const lastBrace = trimmed.lastIndexOf('}');
-  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-    return trimmed.slice(firstBrace, lastBrace + 1);
-  }
-
-  return trimmed;
+export function parseStrictModelJson(rawOutput: string): unknown {
+  return JSON.parse(rawOutput.trim());
 }
 
 /**
@@ -145,13 +130,12 @@ export function validateModelOutput(
   const sourceLines = sourceCode.split(/\r?\n/);
   const commentStrippedLines =
     stripCommentsPreservingLines(sourceCode).split(/\r?\n/);
-  const cleanJson = extractJsonFromOutput(rawOutput);
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(cleanJson);
+    parsed = parseStrictModelJson(rawOutput);
   } catch {
-    // Schema mismatch: model output could not be parsed as valid JSON
+    // Schema mismatch: model output could not be parsed as strict JSON (e.g., invalid JSON, code fence, or prose)
     return constraints.map((c) => createUnsureVerdict(c.id, 'schema_mismatch'));
   }
 
