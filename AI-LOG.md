@@ -548,3 +548,12 @@ Kept: Strict missing-secret fork-PR guard (exiting non-zero if `GEMINI_API_KEY` 
 Changed: Replaced `DEPLOY_API_KEY` / `DEPLOY_API_URL` / `deepseek-ai/deepseek-v4.1-flash-1017` in `.github/workflows/ci.yml` with `GEMINI_API_KEY` / `gemini` / `gemini-3.5-flash-lite`.
 Rejected: Weakening the fork-PR secret guard or storing any secret value in the workflow file or logs.
 By hand: User explicitly approved editing `.github/workflows/ci.yml` and will add `GEMINI_API_KEY` to GitHub Repository Secrets before pushing/re-running CI.
+
+
+## 2026-12-22 — clarify constraint independence and in-place string compliance in prompt-sanitizer
+Tool: Antigravity (Gemini Hydrogen)
+Asked for: Diagnose and fix the 2 wrongful deductions on `reverse-words/s02` and `reverse-words/s04` (`C2`) reported by `eval-gate` under `gemini-3.5-flash-lite`.
+Kept: All `dev-set/` and `custom-cases/` files, `labels.jsonl`, `eval.mjs`, and `guardrails.ts` strict evidence validation.
+Changed: Updated `src/checker/prompt-sanitizer.ts` (`buildSanitizedPrompt`) to state that each constraint is evaluated strictly independently (violating a ban-list rule such as `std::reverse` never implies violating an in-place rule), that reading word-by-word into a single `std::string` and modifying it in-place complies with in-place/no-extra-buffer rules, and to prefer `unsure` over a false `violation` when uncertain. Verified live against `gemini-3.5-flash-lite`: `reverse-words/s02 C2 -> pass`, `reverse-words/s04 C2 -> pass`, `custom-cases/s11 C2 -> violation`, and `tests/checker/` (71/71 passed).
+Rejected: Modifying `dev-set/labels.jsonl` or weakening `eval.mjs` wrongful-deduction checks.
+By hand: User shared the CI `dev-set` output and will commit and push `src/checker/prompt-sanitizer.ts` and `AI-LOG.md` to re-run `Eval Gate`.
