@@ -530,3 +530,21 @@ Kept: All 3 verified modified files (`src/checker/llm-client.ts`, `tests/checker
 Changed: Confirmed `git status` shows only those 3 modified files on branch `pa5`; advised that pushing is safe, while noting CI `eval-gate` will only pass if the Deploy API organization is active (not paused with HTTP 405).
 Rejected: Modifying the API key or `.github/workflows/ci.yml` against the user's explicit instruction.
 By hand: User chose to keep the existing API key and will commit, push branch `pa5`, and monitor the GitHub Actions run.
+
+
+## 2026-12-22 — confirm repeated Deploy API HTTP 405 paused organization error in CI dev-set eval-gate
+Tool: Antigravity (Gemini Helium)
+Asked for: Explain the repeated CI `eval-gate` failure on `dev-set` showing HTTP 405 `Your Organization is currently paused`.
+Kept: All source files and `.github/workflows/ci.yml` unchanged.
+Changed: Appended this diagnostic entry confirming the error is solely provider account suspension/balance exhaustion (`status_code: 405` on Deploy API) and cannot be resolved with code edits.
+Rejected: Retrying code tweaks against a paused API account or weakening `eval-gate`.
+By hand: User will either reactivate/fund the Deploy organization, replace `DEPLOY_API_KEY` in GitHub Secrets with an active org key, or authorize switching `.github/workflows/ci.yml` to another provider (e.g., Gemini).
+
+
+## 2026-12-22 — switch CI eval-gate workflow from Deploy API to Google Gemini
+Tool: Antigravity (Gemini Helium)
+Asked for: Update `.github/workflows/ci.yml` (`eval-gate` job) to use `MODEL_PROVIDER: gemini`, `GEMINI_API_KEY`, and `MODEL_NAME: gemini-3.5-flash-lite` after explicit user confirmation.
+Kept: Strict missing-secret fork-PR guard (exiting non-zero if `GEMINI_API_KEY` is unavailable) and unchanged `dev-set` / `custom-cases` eval commands and thresholds.
+Changed: Replaced `DEPLOY_API_KEY` / `DEPLOY_API_URL` / `deepseek-ai/deepseek-v4.1-flash-1017` in `.github/workflows/ci.yml` with `GEMINI_API_KEY` / `gemini` / `gemini-3.5-flash-lite`.
+Rejected: Weakening the fork-PR secret guard or storing any secret value in the workflow file or logs.
+By hand: User explicitly approved editing `.github/workflows/ci.yml` and will add `GEMINI_API_KEY` to GitHub Repository Secrets before pushing/re-running CI.
