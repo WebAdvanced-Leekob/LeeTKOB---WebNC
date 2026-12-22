@@ -84,7 +84,7 @@ curl -fsS https://<PUBLIC_HOST>/version
 - **Report:** [load/RESULT.md](load/RESULT.md)
 
 ## 6. Incident Post-mortem
-- **Document:** `<FILL_IN_IN_PHASE_6>` (e.g., `docs/postmortem/YYYY-MM-DD-slug.md`)
+- **Document:** [docs/postmortem/2026-11-28-api-restart-crash-loop-and-stranded-jobs.md](docs/postmortem/2026-11-28-api-restart-crash-loop-and-stranded-jobs.md)
 
 ## 7. Walkthrough Recording
 - **Link (unlisted video, ≤ 10 min, recorded after tagging `pa5`):** `<FILL_IN_AFTER_RECORDING>`
