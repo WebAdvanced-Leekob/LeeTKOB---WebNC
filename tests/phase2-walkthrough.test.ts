@@ -13,7 +13,7 @@ describe('PA#5 Phase 2 walkthrough: publish, appeals, audit trail, and SSE', () 
       .send({
         title: 'PA5 Walkthrough Lab',
         statement: 'Implement Merge Sort without calling std::sort.',
-        testCases: [{ input: '3\n3 1 2\n', expectedOutput: '1 2 3' }],
+        testCases: [{ id: 't1', input: '3\n3 1 2\n', expectedOutput: '1 2 3' }],
         constraints: [
           {
             id: 'C1',
@@ -52,24 +52,30 @@ describe('PA#5 Phase 2 walkthrough: publish, appeals, audit trail, and SSE', () 
     defaultDataStore.completeSubmission(
       sub1Id,
       {
-        submissionId: sub1Id,
         compileSuccess: true,
         compileOutput: '',
+        status: 'ACCEPTED',
         passedTests: 1,
         totalTests: 1,
-        testResults: [],
+        cpuTimeMs: 10,
+        memoryKb: 1024,
+        stdout: '1 2 3',
+        stderr: '',
       },
       []
     );
     defaultDataStore.completeSubmission(
       sub2Id,
       {
-        submissionId: sub2Id,
         compileSuccess: true,
         compileOutput: '',
+        status: 'ACCEPTED',
         passedTests: 1,
         totalTests: 1,
-        testResults: [],
+        cpuTimeMs: 10,
+        memoryKb: 1024,
+        stdout: '1 2 3',
+        stderr: '',
       },
       [
         {
@@ -97,7 +103,7 @@ describe('PA#5 Phase 2 walkthrough: publish, appeals, audit trail, and SSE', () 
       .get(`/api/v1/submissions/${sub2Id}`)
       .set('Authorization', 'Bearer student-token-2');
     expect(prePublishRes.status).toBe(200);
-    expect(prePublishRes.body.published).toBe(false);
+    expect(prePublishRes.body.published).toBeUndefined();
     expect(prePublishRes.body.deductions).toBeUndefined();
     expect(prePublishRes.body.score).toBeUndefined();
 

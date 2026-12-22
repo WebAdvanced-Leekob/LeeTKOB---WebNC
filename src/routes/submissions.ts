@@ -112,18 +112,19 @@ submissionsRouter.get(
       return;
     }
 
+    const queueStatus = await defaultSubmissionQueue.getStatus(submissionId);
     const status =
-      (await defaultSubmissionQueue.getStatus(submissionId)) ??
-      submission.status;
+      submission.status === 'completed' || submission.status === 'failed'
+        ? submission.status
+        : (queueStatus ?? submission.status);
     const [queueResult] = await defaultSubmissionQueue.getResults(submissionId);
     const result = queueResult ?? submission.result;
     const publishedSummary =
       defaultDataStore.getPublishedMarkSummary(submissionId);
 
-    // Allowlist student-visible fields; never serialize internal review data before publish.
+    // Allowlist student-visible fields; preserve exact pre-publish schema (FAQ-08).
     res.status(200).json({
       submissionId,
-      labId: submission.labId,
       status,
       ...(result
         ? {
@@ -133,7 +134,7 @@ submissionsRouter.get(
             totalTests: result.totalTests,
           }
         : {}),
-      ...(publishedSummary ? publishedSummary : { published: false }),
+      ...(publishedSummary ? publishedSummary : {}),
     });
   }
 );
@@ -239,10 +240,11 @@ submissionsRouter.get(
 
     const buildSnapshot = async () => {
       const current = defaultDataStore.getSubmission(submissionId);
+      const queueStatus = await defaultSubmissionQueue.getStatus(submissionId);
       const status =
-        (await defaultSubmissionQueue.getStatus(submissionId)) ??
-        current?.status ??
-        submission.status;
+        current?.status === 'completed' || current?.status === 'failed'
+          ? current.status
+          : (queueStatus ?? current?.status ?? submission.status);
       const [queueResult] =
         await defaultSubmissionQueue.getResults(submissionId);
       const result = queueResult ?? current?.result ?? null;
@@ -250,7 +252,6 @@ submissionsRouter.get(
         defaultDataStore.getPublishedMarkSummary(submissionId);
       return {
         submissionId,
-        labId: submission.labId,
         status,
         ...(result
           ? {
@@ -260,7 +261,7 @@ submissionsRouter.get(
               totalTests: result.totalTests,
             }
           : {}),
-        ...(publishedSummary ? publishedSummary : { published: false }),
+        ...(publishedSummary ? publishedSummary : {}),
       };
     };
 
