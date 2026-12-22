@@ -11,6 +11,15 @@
 
   const $ = (id) => document.getElementById(id);
 
+  function escapeHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   function showAlert(message, type = 'error') {
     const box = $('alertBox');
     box.textContent = message;
@@ -131,7 +140,7 @@
     $('studentLabStatement').textContent = lab.statement || '(Không có đề bài)';
     for (const c of lab.constraints || []) {
       const li = document.createElement('li');
-      li.innerHTML = `<strong>${c.id}</strong> (${c.type}) — ${c.description} <em>(trừ ${c.deduction} điểm)</em>`;
+      li.innerHTML = `<strong>${escapeHtml(c.id)}</strong> (${escapeHtml(c.type)}) — ${escapeHtml(c.description)} <em>(trừ ${escapeHtml(c.deduction)} điểm)</em>`;
       list.appendChild(li);
     }
   }
@@ -208,6 +217,10 @@
           }
         }
       }
+      // Proxy closed SSE stream before reaching a terminal status: fall back to polling.
+      if (!controller.signal.aborted) {
+        await startPollingFallback(submissionId);
+      }
     } catch (err) {
       if (err && err.name === 'AbortError') return;
       await startPollingFallback(submissionId);
@@ -251,18 +264,18 @@
                     .map((e) => `L${e.line}: ${e.text}`)
                     .join(' | ');
                   const appealSection = appeal
-                    ? `<div class="muted">Appeal: <span class="badge badge-${appeal.status}">${appeal.status}</span>${appeal.decisionReason ? ` — Lý do TA: ${appeal.decisionReason}` : ''}</div>`
+                    ? `<div class="muted">Appeal: <span class="badge badge-${escapeHtml(appeal.status)}">${escapeHtml(appeal.status)}</span>${appeal.decisionReason ? ` — Lý do TA: ${escapeHtml(appeal.decisionReason)}` : ''}</div>`
                     : `<div class="inline-row">
-                        <input data-appeal-input="${d.reviewItemId}" placeholder="Lý do khiếu nại..." />
-                        <button type="button" class="btn btn-secondary btn-sm" data-appeal-btn="${d.reviewItemId}" data-sub="${sub.submissionId}">Appeal</button>
+                        <input data-appeal-input="${escapeHtml(d.reviewItemId)}" placeholder="Lý do khiếu nại..." />
+                        <button type="button" class="btn btn-secondary btn-sm" data-appeal-btn="${escapeHtml(d.reviewItemId)}" data-sub="${escapeHtml(sub.submissionId)}">Appeal</button>
                       </div>`;
                   return `
                     <div class="item-card stack-sm">
                       <div>
-                        <strong>${d.constraintId}</strong>: ${d.constraintDescription}
-                        — ${d.removed ? '<em>(Đã gỡ khoản trừ)</em>' : `<strong>-${d.deduction} điểm</strong>`}
+                        <strong>${escapeHtml(d.constraintId)}</strong>: ${escapeHtml(d.constraintDescription)}
+                        — ${d.removed ? '<em>(Đã gỡ khoản trừ)</em>' : `<strong>-${escapeHtml(d.deduction)} điểm</strong>`}
                       </div>
-                      ${evidenceText ? `<div class="muted">Bằng chứng: <code>${evidenceText}</code></div>` : ''}
+                      ${evidenceText ? `<div class="muted">Bằng chứng: <code>${escapeHtml(evidenceText)}</code></div>` : ''}
                       ${appealSection}
                     </div>
                   `;
@@ -274,7 +287,7 @@
             ? `<div class="muted"><strong>Lịch sử điều chỉnh điểm:</strong><ul>${sub.scoreAdjustments
                 .map(
                   (a) =>
-                    `<li>${a.action}: ${a.oldScore} → ${a.newScore} (bởi <code>${a.decidedBy}</code> lúc ${a.decidedAt}) — ${a.reason}</li>`
+                    `<li>${escapeHtml(a.action)}: ${escapeHtml(a.oldScore)} → ${escapeHtml(a.newScore)} (bởi <code>${escapeHtml(a.decidedBy)}</code> lúc ${escapeHtml(a.decidedAt)}) — ${escapeHtml(a.reason)}</li>`
                 )
                 .join('')}</ul></div>`
             : '';
@@ -354,15 +367,15 @@
       const canDecide = item.status === 'pending' || item.verdict === 'unsure';
       card.innerHTML = `
         <div class="inline-row">
-          <strong>${item.constraintId}</strong>
-          <span class="badge badge-${item.verdict}">${item.verdict}</span>
-          <span class="badge badge-${item.status}">${item.status}</span>
-          <span class="muted">Sub: <code>${item.submissionId}</code></span>
-          <span class="muted">Item: <code>${item.id}</code></span>
+          <strong>${escapeHtml(item.constraintId)}</strong>
+          <span class="badge badge-${escapeHtml(item.verdict)}">${escapeHtml(item.verdict)}</span>
+          <span class="badge badge-${escapeHtml(item.status)}">${escapeHtml(item.status)}</span>
+          <span class="muted">Sub: <code>${escapeHtml(item.submissionId)}</code></span>
+          <span class="muted">Item: <code>${escapeHtml(item.id)}</code></span>
         </div>
-        <div>${item.constraintDescription} (trừ ${item.suggestedDeduction})</div>
-        ${evidenceText ? `<div class="muted">Bằng chứng: <code>${evidenceText}</code></div>` : ''}
-        ${item.unsureReason ? `<div class="muted">Nguyên nhân unsure: <code>${item.unsureReason}</code></div>` : ''}
+        <div>${escapeHtml(item.constraintDescription)} (trừ ${escapeHtml(item.suggestedDeduction)})</div>
+        ${evidenceText ? `<div class="muted">Bằng chứng: <code>${escapeHtml(evidenceText)}</code></div>` : ''}
+        ${item.unsureReason ? `<div class="muted">Nguyên nhân unsure: <code>${escapeHtml(item.unsureReason)}</code></div>` : ''}
         ${
           canDecide
             ? `<div class="inline-row">
@@ -370,7 +383,7 @@
                 <button class="btn btn-danger btn-sm" data-act="violation">Override: Violation</button>
                 <button class="btn btn-secondary btn-sm" data-act="confirm">Confirm</button>
               </div>`
-            : `<div class="muted">Đã duyệt bởi <code>${item.reviewedBy}</code> lúc ${item.reviewedAt}</div>`
+            : `<div class="muted">Đã duyệt bởi <code>${escapeHtml(item.reviewedBy)}</code> lúc ${escapeHtml(item.reviewedAt)}</div>`
         }
       `;
       card.querySelectorAll('[data-act]').forEach((btn) => {
@@ -418,12 +431,12 @@
       card.className = 'item-card stack-sm';
       card.innerHTML = `
         <div class="inline-row">
-          <strong>${a.constraintId}</strong>
-          <span class="badge badge-${a.status}">${a.status}</span>
-          <span class="muted">Sub: <code>${a.submissionId}</code></span>
-          <span class="muted">ReviewItem: <code>${a.reviewItemId}</code></span>
+          <strong>${escapeHtml(a.constraintId)}</strong>
+          <span class="badge badge-${escapeHtml(a.status)}">${escapeHtml(a.status)}</span>
+          <span class="muted">Sub: <code>${escapeHtml(a.submissionId)}</code></span>
+          <span class="muted">ReviewItem: <code>${escapeHtml(a.reviewItemId)}</code></span>
         </div>
-        <div>Lý do sinh viên: ${a.studentReason}</div>
+        <div>Lý do sinh viên: ${escapeHtml(a.studentReason)}</div>
         ${
           a.status === 'pending'
             ? `<div class="inline-row">
@@ -431,9 +444,23 @@
                 <button class="btn btn-success btn-sm" data-dec="accept">Accept</button>
                 <button class="btn btn-danger btn-sm" data-dec="reject">Reject</button>
               </div>`
-            : `<div class="muted">Quyết định bởi <code>${a.decidedBy}</code> lúc ${a.decidedAt} — Lý do: ${a.decisionReason}</div>`
+            : `<div class="muted">Quyết định bởi <code>${escapeHtml(a.decidedBy)}</code> lúc ${escapeHtml(a.decidedAt)} — Lý do: ${escapeHtml(a.decisionReason)}</div>${
+                a.status === 'rejected'
+                  ? `<div><button class="btn btn-secondary btn-sm" type="button" data-prefill-adjust="1">Điều chỉnh điểm theo FAQ-14</button></div>`
+                  : ''
+              }`
         }
       `;
+      const prefillBtn = card.querySelector('[data-prefill-adjust]');
+      if (prefillBtn) {
+        prefillBtn.addEventListener('click', () => {
+          $('adjSubmissionId').value = a.submissionId;
+          $('adjReviewItemId').value = a.reviewItemId;
+          $('adjRemoveDeduction').checked = true;
+          $('adjReason').focus();
+          $('taAdjustForm').scrollIntoView({ behavior: 'smooth' });
+        });
+      }
       card.querySelectorAll('[data-dec]').forEach((btn) => {
         btn.addEventListener('click', async () => {
           const decision = btn.getAttribute('data-dec');

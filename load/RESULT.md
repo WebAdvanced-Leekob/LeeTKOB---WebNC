@@ -11,7 +11,7 @@
 ## Command Used
 ```bash
 docker build -t leetkob-load ./load
-docker run --rm --network host \
+docker run --rm \
   -e BASE_URL="https://<PUBLIC_HOST>" \
   -e TA_TOKEN="<TA_TOKEN>" \
   -e OBS_TOKEN="<OBS_READONLY_TOKEN>" \

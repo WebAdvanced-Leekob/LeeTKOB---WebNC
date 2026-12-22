@@ -31,12 +31,21 @@ describe('PA#5 Phase 3 — Observability (Logs, Metrics, Traces, SLO & Alerts)',
     expect(reader.body.queue).toHaveProperty('oldestQueuedAgeMs');
   });
 
-  it('redacts API keys and strips prompt/student metadata from structured logs', () => {
-    const sample = redactSecrets(
-      'Calling API with AIzaSyDUMMYKEY123456789012345 and Bearer secret-token-123'
-    );
-    expect(sample).not.toContain('AIzaSyDUMMYKEY');
-    expect(sample).not.toContain('secret-token-123');
+  it('redacts API keys (including AQ. and env secrets) and strips prompt/student metadata from structured logs', () => {
+    const previousKey = process.env.DEPLOY_API_KEY;
+    process.env.DEPLOY_API_KEY = 'dp_live_custom_secret_value_998877';
+    try {
+      const sample = redactSecrets(
+        'Calling API with AIzaSyDUMMYKEY123456789012345, AQ.AbCdEfGhIjKlMnOpQrStUv, dp_live_custom_secret_value_998877 and Bearer secret-token-123'
+      );
+      expect(sample).not.toContain('AIzaSyDUMMYKEY');
+      expect(sample).not.toContain('AQ.AbCdEfGhIjKlMnOpQrStUv');
+      expect(sample).not.toContain('dp_live_custom_secret_value_998877');
+      expect(sample).not.toContain('secret-token-123');
+    } finally {
+      if (previousKey === undefined) delete process.env.DEPLOY_API_KEY;
+      else process.env.DEPLOY_API_KEY = previousKey;
+    }
 
     const entry = defaultObsStore.log(
       'info',
@@ -47,12 +56,29 @@ describe('PA#5 Phase 3 — Observability (Logs, Metrics, Traces, SLO & Alerts)',
         model: 'deepseek-ai/deepseek-v4.1-flash-1017',
         sanitizedPrompt: 'Student Nguyen Van A MSSV 23120001 code',
         apiKey: 'sk-should-be-stripped-1234567890',
+        studentAnonymousId: 'std-100',
         promptTokens: 120,
       }
     );
     expect(entry.meta?.sanitizedPrompt).toBeUndefined();
     expect(entry.meta?.apiKey).toBeUndefined();
+    expect(entry.meta?.studentAnonymousId).toBeUndefined();
     expect(entry.meta?.promptTokens).toBe(120);
+  });
+
+  it('writes a matching warning log when a real judge completion breaches the SLO', () => {
+    const subId = `slo-breach-${Date.now()}`;
+    defaultObsStore.recordJudgeCompleted(subId, 75000, ['pass']);
+    const alerts = defaultObsStore
+      .getAlerts()
+      .filter((a) => a.relatedId === subId);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]!.rule).toBe('slo_judge_latency_breach');
+
+    const logs = defaultObsStore.getLogs({ id: subId, level: 'warn' });
+    expect(logs).toHaveLength(1);
+    expect(logs[0]!.service).toBe('leetkob-alerts');
+    expect(logs[0]!.meta?.rule).toBe('slo_judge_latency_breach');
   });
 
   it('supports querying structured logs and distributed trace spans by one id', async () => {

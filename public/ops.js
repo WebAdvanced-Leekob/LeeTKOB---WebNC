@@ -6,6 +6,15 @@
 
   const $ = (id) => document.getElementById(id);
 
+  function escapeHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   function showError(msg) {
     const el = $('errorBanner');
     el.textContent = msg;
@@ -88,9 +97,9 @@
       const row = document.createElement('div');
       row.className = 'alert-row';
       row.innerHTML = `
-        <div><strong>${a.rule}</strong> <span class="badge badge-${a.status}">${a.status}</span> <span class="muted">${a.time}</span></div>
-        <div>${a.message}</div>
-        ${a.relatedId ? `<div class="muted">id: <code>${a.relatedId}</code></div>` : ''}
+        <div><strong>${escapeHtml(a.rule)}</strong> <span class="badge badge-${escapeHtml(a.status)}">${escapeHtml(a.status)}</span> <span class="muted">${escapeHtml(a.time)}</span></div>
+        <div>${escapeHtml(a.message)}</div>
+        ${a.relatedId ? `<div class="muted">id: <code>${escapeHtml(a.relatedId)}</code></div>` : ''}
       `;
       box.appendChild(row);
     }
@@ -136,13 +145,13 @@
             return `
               <div class="span-row">
                 <div class="span-meta">
-                  <span><strong>${sp.name}</strong> <span class="muted">(${sp.service})</span></span>
-                  <span>${sp.durationMs}ms <span class="badge badge-${sp.status}">${sp.status}</span></span>
+                  <span><strong>${escapeHtml(sp.name)}</strong> <span class="muted">(${escapeHtml(sp.service)})</span></span>
+                  <span>${escapeHtml(sp.durationMs)}ms <span class="badge badge-${escapeHtml(sp.status)}">${escapeHtml(sp.status)}</span></span>
                 </div>
                 <div class="span-track">
                   <div class="span-bar ${sp.status === 'error' ? 'is-error' : ''}" style="left:${leftPct}%;width:${widthPct}%"></div>
                 </div>
-                ${attrs ? `<div class="muted" style="font-size:0.76rem;margin-top:2px;">${attrs}</div>` : ''}
+                ${attrs ? `<div class="muted" style="font-size:0.76rem;margin-top:2px;">${escapeHtml(attrs)}</div>` : ''}
               </div>
             `;
           })
@@ -197,14 +206,14 @@
     for (const entry of items) {
       const tr = document.createElement('tr');
       const meta = entry.meta
-        ? ` <span class="muted">${JSON.stringify(entry.meta)}</span>`
+        ? ` <span class="muted">${escapeHtml(JSON.stringify(entry.meta))}</span>`
         : '';
       tr.innerHTML = `
-        <td>${entry.time}</td>
-        <td><span class="badge badge-${entry.level}">${entry.level}</span></td>
-        <td>${entry.service}</td>
-        <td><code>${entry.id}</code></td>
-        <td>${entry.message}${meta}</td>
+        <td>${escapeHtml(entry.time)}</td>
+        <td><span class="badge badge-${escapeHtml(entry.level)}">${escapeHtml(entry.level)}</span></td>
+        <td>${escapeHtml(entry.service)}</td>
+        <td><code>${escapeHtml(entry.id)}</code></td>
+        <td>${escapeHtml(entry.message)}${meta}</td>
       `;
       body.appendChild(tr);
     }

@@ -3,7 +3,10 @@
 ## 1. Public URL & Version Endpoint
 - **Public HTTPS URL:** `<FILL_IN_AFTER_DEPLOY>` (example: `https://leetkob.example.com`)
 - **Health endpoint:** `<PUBLIC_URL>/healthz`
-- **Version endpoint:** `<PUBLIC_URL>/version` (returns `{ service, version, commit, shortCommit }`)
+- **Version endpoint:** `<PUBLIC_URL>/version` — returns e.g.:
+  ```json
+  { "service": "leetkob-api", "version": "1.0.0", "commit": "<full-sha>", "shortCommit": "<7-char>" }
+  ```
 - **Web UI (TA & Student):** `<PUBLIC_URL>/` (footer also displays `Version: <shortCommit>`)
 - **Observability Dashboard (Read-only):** `<PUBLIC_URL>/ops`
 - **Submitted tag:** `pa5`
@@ -15,7 +18,7 @@
 - **Production (Docker host / VPS):** `.env` on the deployment host (outside git) containing:
   - `DEPLOY_API_KEY` / `GEMINI_API_KEY`, `MODEL_PROVIDER`, `MODEL_NAME`
   - `MODEL_SPENDING_CAP_USD`, `MODEL_OFF=0`
-  - `OBS_READONLY_TOKEN` (shared in `ACCESS.md` only)
+  - `OBS_READONLY_TOKEN` (required in production — no default fallback; shared in `ACCESS.md` only)
   - `SLO_JUDGE_LATENCY_MS=60000`
   - `DOCKER_GID` (host Docker socket group ID on Linux)
   - `APP_COMMIT_HASH` (set to the deployed commit hash so `/version` matches `pa5`)
@@ -59,6 +62,24 @@ curl -fsS https://<PUBLIC_HOST>/version
 - **FAQ-12 (`docs/FAQ.md#faq-12`):** Publish is idempotent and applies once all queue items are resolved. After Publish, TAs may adjust an individual submission's mark with a mandatory reason and audit trail.
 - **FAQ-13 (`docs/FAQ.md#faq-13`):** Students may appeal each confirmed deduction after Publish within 7 days, with a reason. TAs must provide a reason for accept/reject.
 - **FAQ-14 (`docs/FAQ.md#faq-14`):** Students cannot reopen a rejected appeal (one student appeal per deduction). TAs can still adjust the mark post-publish via `POST /api/v1/classes/:classId/labs/:labId/submissions/:submissionId/adjust` with a reason and audit log (`decidedBy`, `decidedAt`, `reason`, `oldScore`, `newScore`).
+
+### Quick walkthrough error-contract checks (Steps 2, 5 & 6)
+```bash
+# Step 2: Early appeal before Publish -> 409 /lab-not-published (application/problem+json)
+curl -i -X POST "https://<PUBLIC_HOST>/api/v1/submissions/<SUB2_ID>/appeals" \
+  -H "Authorization: Bearer <STUDENT2_TOKEN>" -H "Content-Type: application/json" \
+  -d '{"reviewItemId":"<ITEM_ID>","reason":"Early appeal test"}'
+
+# Step 5: Duplicate student appeal after reject (FAQ-14) -> 409 /appeal-already-exists
+curl -i -X POST "https://<PUBLIC_HOST>/api/v1/submissions/<SUB2_ID>/appeals" \
+  -H "Authorization: Bearer <STUDENT2_TOKEN>" -H "Content-Type: application/json" \
+  -d '{"reviewItemId":"<ITEM_ID>","reason":"Reopen attempt"}'
+
+# Step 6: Cross-student appeal -> 403 /forbidden-submission-access
+curl -i -X POST "https://<PUBLIC_HOST>/api/v1/submissions/<SUB2_ID>/appeals" \
+  -H "Authorization: Bearer <STUDENT1_TOKEN>" -H "Content-Type: application/json" \
+  -d '{"reviewItemId":"<ITEM_ID>","reason":"Not my submission"}'
+```
 
 ## 4. Observability Tools, SLO & Alert
 - **Dashboard & Tools:** Built-in `/ops` dashboard (`<PUBLIC_URL>/ops`, read-only token in `ACCESS.md`):

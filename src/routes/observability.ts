@@ -15,14 +15,20 @@ import {
   notFound,
   unauthorized,
 } from '../errors/problem-details.js';
-import { defaultObsStore, type LogLevel } from '../observability/obs-store.js';
+import {
+  defaultObsStore,
+  getSloJudgeLatencyMs,
+  type LogLevel,
+} from '../observability/obs-store.js';
 import { defaultSubmissionQueue } from '../queue/submission-queue.js';
 import { defaultDataStore } from '../store/data-store.js';
 
 export const observabilityRouter = Router();
 
-function resolveReadOnlyToken(): string {
-  return process.env.OBS_READONLY_TOKEN || 'ops-readonly-token';
+function resolveReadOnlyToken(): string | null {
+  const configured = process.env.OBS_READONLY_TOKEN?.trim();
+  if (configured) return configured;
+  return process.env.NODE_ENV === 'production' ? null : 'ops-readonly-token';
 }
 
 function isAuthorizedObsReader(
@@ -40,7 +46,8 @@ function isAuthorizedObsReader(
     return;
   }
   const token = authHeader.substring(7).trim();
-  if (token === resolveReadOnlyToken()) {
+  const readOnlyToken = resolveReadOnlyToken();
+  if (readOnlyToken && token === readOnlyToken) {
     req.user = {
       id: 'obs-readonly',
       username: 'obs_reader',
@@ -205,14 +212,15 @@ observabilityRouter.post(
       return;
     }
 
+    const sloTargetMs = getSloJudgeLatencyMs();
     const alert = defaultObsStore.recordAlert({
       rule: rule.trim(),
       severity: 'warning',
       status: 'firing',
-      message: `[Rehearsal] ${rule.trim()} fired with observed value ${observedValue}ms (threshold 60000ms).`,
-      sloTargetMs: 60000,
+      message: `[Rehearsal] ${rule.trim()} fired with observed value ${observedValue}ms (threshold ${sloTargetMs}ms).`,
+      sloTargetMs,
       observedValue,
-      threshold: 60000,
+      threshold: sloTargetMs,
       relatedId: `rehearsal-${Date.now()}`,
     });
 

@@ -1,8 +1,8 @@
 # LeeTKOB — Online Judge & Constraint Review System
 
 **CSC13114 — Advanced Web Application Development (Phát triển ứng dụng Web nâng cao)**  
-**Milestone:** PA#3 — Prototype with the LLM feature running  
-**Repository:** [https://github.com/USThienPhu/LeeTKOB---WebNC](https://github.com/USThienPhu/LeeTKOB---WebNC) (Tag: `pa3`)
+**Current Milestone:** PA#5 — Final build, running and observed (see [PA5.md](PA5.md) & [manual.md](manual.md))  
+**Repository:** [https://github.com/WebAdvanced-Leekob/LeeTKOB---WebNC](https://github.com/WebAdvanced-Leekob/LeeTKOB---WebNC) (Tags: `pa2`, `pa3`, `pa4`, `pa5`)
 
 ---
 

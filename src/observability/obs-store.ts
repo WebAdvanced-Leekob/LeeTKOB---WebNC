@@ -96,6 +96,7 @@ const MAX_ALERTS = 200;
 
 const SECRET_PATTERNS: RegExp[] = [
   /AIza[0-9A-Za-z\-_]{20,}/g,
+  /AQ\.[0-9A-Za-z\-_.]{12,}/g,
   /sk-[0-9A-Za-z\-_]{16,}/g,
   /Bearer\s+[0-9A-Za-z\-_.]{8,}/gi,
   /(api[_-]?key|token|secret|password)\s*[:=]\s*["']?[^\s"',}]+/gi,
@@ -105,24 +106,43 @@ const BLOCKED_META_KEYS = new Set([
   'prompt',
   'sanitizedprompt',
   'sourcecode',
+  'source_code',
   'rawoutput',
   'rawresponse',
   'apikey',
   'api_key',
+  'deploy_api_key',
+  'gemini_api_key',
   'authorization',
   'studentname',
   'student_name',
   'studentid',
   'student_id',
+  'studentanonymousid',
+  'student_anonymous_id',
   'mssv',
+  'email',
   'password',
   'token',
 ]);
+
+const SECRET_ENV_KEYS = [
+  'DEPLOY_API_KEY',
+  'GEMINI_API_KEY',
+  'MODEL_API_KEY',
+  'OBS_READONLY_TOKEN',
+] as const;
 
 export function redactSecrets(text: string): string {
   let clean = text;
   for (const pattern of SECRET_PATTERNS) {
     clean = clean.replace(pattern, '[REDACTED]');
+  }
+  for (const envKey of SECRET_ENV_KEYS) {
+    const secretVal = process.env[envKey];
+    if (secretVal && secretVal.trim().length >= 8) {
+      clean = clean.split(secretVal.trim()).join('[REDACTED]');
+    }
   }
   return clean;
 }
@@ -297,7 +317,7 @@ export class ObservabilityStore {
     verdicts: Array<'pass' | 'violation' | 'unsure'>
   ): void {
     const sloMs = getSloJudgeLatencyMs();
-    this.updateState((state) => {
+    const firedAlert = this.updateState<AlertEvent | null>((state) => {
       state.judgeDurationsMs.push(durationMs);
       if (state.judgeDurationsMs.length > MAX_JUDGE_SAMPLES) {
         state.judgeDurationsMs.splice(
@@ -325,9 +345,21 @@ export class ObservabilityStore {
         if (state.alerts.length > MAX_ALERTS) {
           state.alerts.splice(0, state.alerts.length - MAX_ALERTS);
         }
+        return { result: alert, changed: true };
       }
-      return { result: undefined, changed: true };
+      return { result: null, changed: true };
     });
+
+    if (firedAlert) {
+      // Write a matching structured warning log so alert history always aligns with logs.
+      this.log('warn', 'leetkob-alerts', submissionId, firedAlert.message, {
+        rule: firedAlert.rule,
+        severity: firedAlert.severity,
+        status: firedAlert.status,
+        observedValue: firedAlert.observedValue,
+        threshold: firedAlert.threshold,
+      });
+    }
   }
 
   recordModelCall(event: Omit<ModelMetricEvent, 'time'>): void {

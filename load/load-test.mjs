@@ -26,7 +26,8 @@ const SEND_WINDOW_MS = Math.min(
   Number(process.env.SEND_WINDOW_MS) || 8000
 );
 const TIMEOUT_MS = Number(process.env.TIMEOUT_MS) || 15 * 60 * 1000;
-const POLL_INTERVAL_MS = Number(process.env.POLL_INTERVAL_MS) || 1500;
+const POLL_INTERVAL_MS = Number(process.env.POLL_INTERVAL_MS) || 2500;
+const POLL_CONCURRENCY = Math.max(1, Number(process.env.POLL_CONCURRENCY) || 8);
 const MAX_429_RETRIES = Number(process.env.MAX_429_RETRIES) || 5;
 
 if (!BASE_URL || !TA_TOKEN) {
@@ -300,26 +301,32 @@ async function main() {
   let finalFailed = 0;
 
   while (pending.size > 0 && Date.now() < deadline) {
-    const checks = Array.from(pending.values()).map(async (item) => {
-      try {
-        const { res, body } = await fetchJson(
-          `/api/v1/submissions/${item.submissionId}`,
-          {
-            headers: { Authorization: `Bearer ${item.token}` },
+    // Bound polling concurrency so status checks do not contend with judge file locks.
+    const items = Array.from(pending.values());
+    for (let i = 0; i < items.length; i += POLL_CONCURRENCY) {
+      const batch = items.slice(i, i + POLL_CONCURRENCY);
+      await Promise.all(
+        batch.map(async (item) => {
+          try {
+            const { res, body } = await fetchJson(
+              `/api/v1/submissions/${item.submissionId}`,
+              {
+                headers: { Authorization: `Bearer ${item.token}` },
+              }
+            );
+            if (!res.ok || !body) return;
+            if (body.status === 'completed' || body.status === 'failed') {
+              pending.delete(item.submissionId);
+              latenciesMs.push(Date.now() - item.submittedAt);
+              if (body.status === 'completed') finalCompleted++;
+              else finalFailed++;
+            }
+          } catch {
+            // Keep polling.
           }
-        );
-        if (!res.ok || !body) return;
-        if (body.status === 'completed' || body.status === 'failed') {
-          pending.delete(item.submissionId);
-          latenciesMs.push(Date.now() - item.submittedAt);
-          if (body.status === 'completed') finalCompleted++;
-          else finalFailed++;
-        }
-      } catch {
-        // Keep polling.
-      }
-    });
-    await Promise.all(checks);
+        })
+      );
+    }
     if (pending.size > 0) {
       await sleep(POLL_INTERVAL_MS);
     }
