@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LeeTKOB — Observability Dashboard (/ops)</title>
+    <link rel="stylesheet" href="/ops.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot"></span>
+        <strong>LeeTKOB Ops</strong>
+        <span class="muted">Logs · Metrics · Traces · SLO</span>
+      </div>
+      <div class="actions">
+        <label class="inline-check hidden" id="autoRefreshWrap">
+          <input type="checkbox" id="autoRefreshToggle" checked />
+          Auto 5s
+        </label>
+        <button id="refreshBtn" class="btn btn-secondary hidden" type="button">
+          Refresh
+        </button>
+        <button id="logoutBtn" class="btn btn-secondary hidden" type="button">
+          Sign out
+        </button>
+      </div>
+    </header>
+
+    <main class="container">
+      <div id="errorBanner" class="banner banner-error hidden"></div>
+
+      <section id="authCard" class="card auth-card">
+        <h1>Read-only Observability Access</h1>
+        <p class="muted">
+          Enter the read-only observability token from
+          <code>ACCESS.md</code> (or a TA/Admin Bearer token).
+        </p>
+        <form id="authForm" class="stack">
+          <input
+            id="obsTokenInput"
+            type="password"
+            placeholder="Bearer token"
+            required
+          />
+          <button class="btn btn-primary" type="submit">Open Dashboard</button>
+        </form>
+      </section>
+
+      <div id="dashboard" class="hidden stack-lg">
+        <!-- SLO & Metrics KPIs -->
+        <section class="card">
+          <div class="section-head">
+            <h2>Service Level Objective & Key Metrics</h2>
+            <span id="sloBadge" class="badge">healthy</span>
+          </div>
+          <p id="sloDescription" class="muted"></p>
+          <div class="kpi-grid">
+            <div class="kpi">
+              <div class="kpi-label">HTTP Requests</div>
+              <div class="kpi-value" id="kpiRpm">0/min</div>
+              <div class="kpi-sub" id="kpiErrors">0 errors (0%)</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Queue Depth</div>
+              <div class="kpi-value" id="kpiQueueDepth">0</div>
+              <div class="kpi-sub" id="kpiOldestJob">oldest: 0ms</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Judge Time</div>
+              <div class="kpi-value" id="kpiJudgeP95">p95: 0ms</div>
+              <div class="kpi-sub" id="kpiJudgeP50">p50: 0ms · 0 done</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Model Calls</div>
+              <div class="kpi-value" id="kpiModelCalls">0</div>
+              <div class="kpi-sub" id="kpiModelHealth">
+                0 err · 0 timeout · 0ms avg
+              </div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Unsure Share</div>
+              <div class="kpi-value" id="kpiUnsurePct">0%</div>
+              <div class="kpi-sub" id="kpiUnsureCount">0 / 0 verdicts</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Model Spend vs Cap</div>
+              <div class="kpi-value" id="kpiSpend">$0.0000</div>
+              <div class="progress-wrap">
+                <div id="spendBar" class="progress-bar" style="width: 0%"></div>
+              </div>
+              <div class="kpi-sub" id="kpiSpendCap">cap: unset</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Alert History -->
+        <section class="card">
+          <div class="section-head">
+            <h2>Alert History</h2>
+            <span id="alertCountBadge" class="badge">0 fired</span>
+          </div>
+          <div id="alertsList" class="stack-sm"></div>
+        </section>
+
+        <!-- Trace Viewer -->
+        <section class="card">
+          <div class="section-head">
+            <h2>Distributed Traces</h2>
+            <div class="inline-row">
+              <input
+                id="traceSearchInput"
+                type="text"
+                placeholder="Submission / Trace ID..."
+              />
+              <button
+                id="traceLoadBtn"
+                class="btn btn-secondary btn-sm"
+                type="button"
+              >
+                Open Trace
+              </button>
+            </div>
+          </div>
+          <div id="traceList" class="trace-list"></div>
+          <div id="traceDetail" class="trace-detail hidden"></div>
+        </section>
+
+        <!-- Structured Logs -->
+        <section class="card">
+          <div class="section-head">
+            <h2>Structured Logs</h2>
+            <form id="logFilterForm" class="inline-row">
+              <input
+                id="logIdInput"
+                type="text"
+                placeholder="Filter by submission id..."
+              />
+              <select id="logLevelInput">
+                <option value="">All levels</option>
+                <option value="info">info</option>
+                <option value="warn">warn</option>
+                <option value="error">error</option>
+              </select>
+              <button class="btn btn-primary btn-sm" type="submit">
+                Search
+              </button>
+            </form>
+          </div>
+          <div id="logsTableWrap" class="table-wrap">
+            <table class="logs-table">
+              <thead>
+                <tr>
+                  <th>time</th>
+                  <th>level</th>
+                  <th>service</th>
+                  <th>id</th>
+                  <th>message</th>
+                </tr>
+              </thead>
+              <tbody id="logsBody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <footer class="footer">
+      <span>LeeTKOB Observability</span>
+      <span id="versionFooter">Version: loading...</span>
+    </footer>
+
+    <script src="/ops.js"></script>
+  </body>
+</html>
