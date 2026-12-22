@@ -164,3 +164,74 @@ labsRouter.post(
     res.status(201).json(lab);
   }
 );
+
+/**
+ * Idempotently enroll a student account in a class (used for load tests & onboarding).
+ * Restricted to admins and TAs assigned to the target class.
+ */
+labsRouter.post(
+  '/api/v1/classes/:classId/students',
+  authMiddleware,
+  (req: Request<{ classId: string }>, res: Response) => {
+    const { classId } = req.params;
+    const user = req.user;
+
+    if (!user || (user.role !== 'ta' && user.role !== 'admin')) {
+      forbidden(
+        res,
+        req.originalUrl,
+        'Only TAs and administrators can enroll students.',
+        'student-access-forbidden#FORBIDDEN_ROLE',
+        'Forbidden Role'
+      );
+      return;
+    }
+
+    if (user.role === 'ta' && !user.assignedClassIds.includes(classId)) {
+      forbidden(
+        res,
+        req.originalUrl,
+        `TA '${user.username}' is not assigned to class '${classId}'.`,
+        'forbidden-lab-access#FORBIDDEN_LAB_ACCESS',
+        'Unauthorized Class Access'
+      );
+      return;
+    }
+
+    const { token, id, username } = (req.body ?? {}) as {
+      token?: unknown;
+      id?: unknown;
+      username?: unknown;
+    };
+    if (
+      typeof token !== 'string' ||
+      token.trim().length === 0 ||
+      typeof id !== 'string' ||
+      id.trim().length === 0 ||
+      typeof username !== 'string' ||
+      username.trim().length === 0
+    ) {
+      badRequest(
+        res,
+        req.originalUrl,
+        'Provide non-empty token, id, and username strings.',
+        undefined,
+        'invalid-student-body',
+        'Invalid Student Body'
+      );
+      return;
+    }
+
+    const student: AuthUser = {
+      id: id.trim(),
+      username: username.trim(),
+      role: 'student',
+      assignedClassIds: [classId],
+    };
+    const created = defaultDataStore.createAccount(token.trim(), student);
+    res.status(created ? 201 : 200).json({
+      created,
+      user: defaultDataStore.getAccountByToken(token.trim()) ?? student,
+    });
+  }
+);
