@@ -1,11 +1,92 @@
 import { randomUUID } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
-import { badRequest, forbidden } from '../errors/problem-details.js';
+import { badRequest, forbidden, notFound } from '../errors/problem-details.js';
 import { authMiddleware } from '../middlewares/auth.middleware.js';
-import { defaultDataStore } from '../store/data-store.js';
-import type { Lab } from '../types/review-queue.types.js';
+import { defaultDataStore, type StoredLab } from '../store/data-store.js';
+import type { AuthUser, Lab } from '../types/review-queue.types.js';
 
 export const labsRouter = Router();
+
+function serializeLabForUser(lab: StoredLab, user: AuthUser) {
+  if (user.role === 'student') {
+    // FAQ-02 & FAQ-06: students see constraints and deductions, never test inputs/outputs.
+    return {
+      id: lab.id,
+      classId: lab.classId,
+      title: lab.title,
+      statement: lab.statement,
+      constraints: lab.constraints,
+      testCount: lab.testCases.length,
+      status: lab.status ?? 'draft',
+      publishedAt: lab.publishedAt ?? null,
+    };
+  }
+  return {
+    ...lab,
+    status: lab.status ?? 'draft',
+    publishedAt: lab.publishedAt ?? null,
+  };
+}
+
+labsRouter.get('/api/v1/auth/me', authMiddleware, (req: Request, res: Response) => {
+  res.status(200).json(req.user);
+});
+
+labsRouter.get(
+  '/api/v1/classes/:classId/labs',
+  authMiddleware,
+  (req: Request<{ classId: string }>, res: Response) => {
+    const { classId } = req.params;
+    const user = req.user;
+    if (!user) {
+      forbidden(res, req.originalUrl, 'Authentication required.');
+      return;
+    }
+    if (user.role !== 'admin' && !user.assignedClassIds.includes(classId)) {
+      forbidden(
+        res,
+        req.originalUrl,
+        `User '${user.username}' is not assigned to class '${classId}'.`,
+        'forbidden-lab-access#FORBIDDEN_LAB_ACCESS',
+        'Unauthorized Class Access'
+      );
+      return;
+    }
+    const labs = defaultDataStore
+      .getLabsByClassId(classId)
+      .map((lab) => serializeLabForUser(lab as StoredLab, user));
+    res.status(200).json({ items: labs });
+  }
+);
+
+labsRouter.get(
+  '/api/v1/classes/:classId/labs/:labId',
+  authMiddleware,
+  (req: Request<{ classId: string; labId: string }>, res: Response) => {
+    const { classId, labId } = req.params;
+    const user = req.user;
+    if (!user) {
+      forbidden(res, req.originalUrl, 'Authentication required.');
+      return;
+    }
+    if (user.role !== 'admin' && !user.assignedClassIds.includes(classId)) {
+      forbidden(
+        res,
+        req.originalUrl,
+        `User '${user.username}' is not assigned to class '${classId}'.`,
+        'forbidden-lab-access#FORBIDDEN_LAB_ACCESS',
+        'Unauthorized Class Access'
+      );
+      return;
+    }
+    const lab = defaultDataStore.getLab(labId);
+    if (!lab || lab.classId !== classId) {
+      notFound(res, req.originalUrl, 'Lab not found in this class.');
+      return;
+    }
+    res.status(200).json(serializeLabForUser(lab, user));
+  }
+);
 
 labsRouter.post(
   '/api/v1/classes/:classId/labs',
