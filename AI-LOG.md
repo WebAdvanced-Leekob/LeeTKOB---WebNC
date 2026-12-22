@@ -507,3 +507,26 @@ Changed:
 - In `src/checker/prompt-sanitizer.ts`: clarified rule 2 (function names alone do not establish compliance when the body delegates to another algorithm/container) and rule 3 (copy exact verbatim line after `"| "` without the line-number prefix, preserving spacing and `>>` brackets so strict evidence checks pass).
 Rejected: Editing `custom-cases/labels.jsonl`, `s11.cpp`, or `eval.mjs`, or loosening `verifyEvidenceLines` in `guardrails.ts`.
 By hand: User confirmed the new `DEPLOY_API_KEY` passed `dev-set` and shared the `custom-cases` `eval-gate` failure log; user will commit, push, and verify the re-run in GitHub Actions.
+
+
+## 2026-12-22 — diagnose DeepSeek JSON-mode token collapse on s11.cpp, add system message + max_tokens cap
+Tool: Antigravity (Gemini Helium)
+Asked for: Investigate why `custom-cases` `eval-gate` still failed on `sort-merge/s11` (`C2`) even after setting `temperature: 0`.
+Kept: Strict `guardrails.ts` evidence verification, `custom-cases/`, `labels.jsonl`, `dev-set/`, `eval.mjs`, and `response_format: { type: 'json_object' }`.
+Changed:
+- Probed the live Deploy API response on `sort-merge/s11.cpp` and discovered the actual root cause: the model correctly classified `s11.cpp` as `violation`, but without a `system` message in `json_object` mode it suffered a token-collapse loop immediately after `pq(a.begin(), a.end());`, injecting `},{"},"]}]}{"... "100",null]}` into `evidence[1].text` (triggering `evidence_mismatch` -> `unsure`).
+- Verified 3/3 passes at `temperature: 0` and 3/3 at `temperature: 0.2` (6/6 total) when adding a concise `system` message + `max_tokens: 1024` (vs 1/3 with user-only preamble and 0/2 without `system`).
+- Updated `src/checker/llm-client.ts` (`callDeployApi`) to send the `system` message at `messages[0]`, `temperature: 0`, and `max_tokens: 1024` (preventing runaway token loops from draining balance).
+- Updated `tests/checker/llm-client.test.ts` (line 355) to assert the stricter new request body (`messages[0].role === 'system'`, `messages[1]` user prompt, `temperature: 0`, `max_tokens: 1024`).
+- Note: When attempting to verify all 11 `custom-cases` solutions live afterward, the Deploy API returned HTTP 405 (`Your Organization is currently paused`) again, so full end-to-end verification was cancelled immediately and awaits a funded/active API key.
+Rejected: Removing strict evidence validation in `guardrails.ts`, editing `custom-cases/labels.jsonl`, or guessing causes without inspecting raw model output.
+By hand: User reported the repeated CI failure on `s11` and will reactivate Deploy billing or switch to an active provider key (e.g., Gemini) that remains funded through the marking window (2026-12-30).
+
+
+## 2026-12-22 — pre-push readiness check for branch pa5
+Tool: Antigravity (Gemini Helium)
+Asked for: Confirm whether the current changes are ready to push without rotating the API key.
+Kept: All 3 verified modified files (`src/checker/llm-client.ts`, `tests/checker/llm-client.test.ts`, `AI-LOG.md`) passing local format, lint, typecheck, and 71/71 checker tests.
+Changed: Confirmed `git status` shows only those 3 modified files on branch `pa5`; advised that pushing is safe, while noting CI `eval-gate` will only pass if the Deploy API organization is active (not paused with HTTP 405).
+Rejected: Modifying the API key or `.github/workflows/ci.yml` against the user's explicit instruction.
+By hand: User chose to keep the existing API key and will commit, push branch `pa5`, and monitor the GitHub Actions run.

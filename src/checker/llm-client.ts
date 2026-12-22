@@ -93,7 +93,15 @@ export async function callDeployApi(
       body: JSON.stringify({
         model,
         temperature: 0,
-        messages: [{ role: 'user', content: prompt }],
+        max_tokens: 1024,
+        messages: [
+          {
+            role: 'system',
+            content:
+              'You are a strict JSON code-review engine. Return one compact valid JSON object matching the requested schema and nothing else.',
+          },
+          { role: 'user', content: prompt },
+        ],
         response_format: { type: 'json_object' },
       }),
     });
