@@ -1,0 +1,643 @@
+(() => {
+  const state = {
+    token: sessionStorage.getItem('leetkob_token') || '',
+    classId: sessionStorage.getItem('leetkob_class') || 'class-1',
+    user: null,
+    labs: [],
+    activeLabId: '',
+    activeStreamAbort: null,
+    pollTimer: null,
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function showAlert(message, type = 'error') {
+    const box = $('alertBox');
+    box.textContent = message;
+    box.className = `alert alert-${type}`;
+    box.classList.remove('hidden');
+  }
+
+  function clearAlert() {
+    $('alertBox').classList.add('hidden');
+  }
+
+  async function api(path, options = {}) {
+    const headers = {
+      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}),
+      ...(options.headers || {}),
+    };
+    const res = await fetch(path, { ...options, headers });
+    const contentType = res.headers.get('content-type') || '';
+    const payload = contentType.includes('json')
+      ? await res.json()
+      : await res.text();
+    if (!res.ok) {
+      const detail =
+        (payload && typeof payload === 'object' && payload.detail) ||
+        (payload && typeof payload === 'object' && payload.title) ||
+        `HTTP ${res.status}`;
+      throw new Error(detail);
+    }
+    return payload;
+  }
+
+  async function loadVersion() {
+    try {
+      const info = await fetch('/version').then((r) => r.json());
+      $('versionFooter').textContent = `Version: ${info.shortCommit} (${info.version})`;
+    } catch {
+      $('versionFooter').textContent = 'Version: unavailable';
+    }
+  }
+
+  function stopLiveTracking() {
+    if (state.activeStreamAbort) {
+      state.activeStreamAbort.abort();
+      state.activeStreamAbort = null;
+    }
+    if (state.pollTimer) {
+      clearInterval(state.pollTimer);
+      state.pollTimer = null;
+    }
+  }
+
+  function addConstraintRow(preset = {}) {
+    const row = document.createElement('div');
+    row.className = 'constraint-row';
+    row.innerHTML = `
+      <input data-field="id" placeholder="C1" value="${preset.id || ''}" required />
+      <select data-field="type">
+        <option value="ban-list" ${preset.type === 'ban-list' ? 'selected' : ''}>ban-list (Hard Rule)</option>
+        <option value="semantic" ${preset.type === 'semantic' ? 'selected' : ''}>semantic (Model)</option>
+      </select>
+      <input data-field="description" placeholder="Mô tả ràng buộc..." value="${preset.description || ''}" required />
+      <input data-field="deduction" type="number" step="0.5" min="0" max="10" value="${preset.deduction ?? 2}" required />
+      <button type="button" class="btn btn-danger btn-sm">×</button>
+    `;
+    row.querySelector('button').addEventListener('click', () => row.remove());
+    $('constraintsContainer').appendChild(row);
+  }
+
+  function renderLabOptions() {
+    const sel = $('labSelect');
+    sel.innerHTML = '';
+    for (const lab of state.labs) {
+      const opt = document.createElement('option');
+      opt.value = lab.id;
+      opt.textContent = `${lab.title} [${lab.status || 'draft'}]`;
+      sel.appendChild(opt);
+    }
+    if (!state.activeLabId || !state.labs.some((l) => l.id === state.activeLabId)) {
+      state.activeLabId = state.labs[0]?.id || '';
+    }
+    sel.value = state.activeLabId;
+    const active = state.labs.find((l) => l.id === state.activeLabId);
+    $('labStatusSummary').innerHTML = active
+      ? `Lab ID: <code>${active.id}</code> · <span class="badge badge-${active.status || 'draft'}">${active.status || 'draft'}</span>`
+      : 'Chưa có lab nào trong lớp này.';
+  }
+
+  async function loadLabs() {
+    const data = await api(`/api/v1/classes/${encodeURIComponent(state.classId)}/labs`);
+    state.labs = data.items || [];
+    renderLabOptions();
+    if (state.user?.role === 'student') {
+      renderStudentLab();
+      await loadStudentSubmissions();
+    } else {
+      await loadQueueAndPublishStatus();
+      await loadTaAppeals();
+    }
+  }
+
+  function renderStudentLab() {
+    const lab = state.labs.find((l) => l.id === state.activeLabId);
+    const list = $('studentConstraintsList');
+    list.innerHTML = '';
+    if (!lab) {
+      $('studentLabTitle').textContent = 'Chọn một Lab';
+      $('studentLabStatement').textContent = '';
+      return;
+    }
+    $('studentLabTitle').textContent = lab.title;
+    $('studentLabStatement').textContent = lab.statement || '(Không có đề bài)';
+    for (const c of lab.constraints || []) {
+      const li = document.createElement('li');
+      li.innerHTML = `<strong>${c.id}</strong> (${c.type}) — ${c.description} <em>(trừ ${c.deduction} điểm)</em>`;
+      list.appendChild(li);
+    }
+  }
+
+  function renderLiveSnapshot(snap, transportLabel) {
+    $('liveStatusCard').classList.remove('hidden');
+    $('liveTransportBadge').textContent = transportLabel;
+    const body = $('liveStatusBody');
+    const tests =
+      snap.totalTests !== undefined
+        ? `${snap.passedTests}/${snap.totalTests} tests passed (compile: ${snap.compileSuccess ? 'OK' : 'FAIL'})`
+        : 'Đang chờ sandbox xử lý...';
+    body.innerHTML = `
+      <div class="inline-row">
+        <span>Submission: <code>${snap.submissionId}</code></span>
+        <span class="badge badge-${snap.status}">${snap.status}</span>
+      </div>
+      <p class="muted">${tests}</p>
+    `;
+  }
+
+  async function startPollingFallback(submissionId) {
+    if (state.pollTimer) clearInterval(state.pollTimer);
+    state.pollTimer = setInterval(async () => {
+      try {
+        const snap = await api(`/api/v1/submissions/${submissionId}`);
+        renderLiveSnapshot(snap, 'Polling');
+        if (snap.status === 'completed' || snap.status === 'failed') {
+          clearInterval(state.pollTimer);
+          state.pollTimer = null;
+          await loadStudentSubmissions();
+        }
+      } catch {
+        // Keep retrying briefly.
+      }
+    }, 1500);
+  }
+
+  async function trackSubmissionLive(submissionId) {
+    stopLiveTracking();
+    const controller = new AbortController();
+    state.activeStreamAbort = controller;
+
+    try {
+      const res = await fetch(`/api/v1/submissions/${submissionId}/stream`, {
+        headers: { Authorization: `Bearer ${state.token}` },
+        signal: controller.signal,
+      });
+      if (!res.ok || !res.body) {
+        await startPollingFallback(submissionId);
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
+        for (const chunk of parts) {
+          const dataLine = chunk
+            .split('\n')
+            .find((line) => line.startsWith('data: '));
+          if (!dataLine) continue;
+          const snap = JSON.parse(dataLine.slice(6));
+          renderLiveSnapshot(snap, 'SSE');
+          if (snap.status === 'completed' || snap.status === 'failed') {
+            await loadStudentSubmissions();
+            return;
+          }
+        }
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      await startPollingFallback(submissionId);
+    }
+  }
+
+  async function loadStudentSubmissions() {
+    const container = $('studentSubmissionsList');
+    container.innerHTML = '';
+    if (!state.activeLabId) return;
+    const data = await api(
+      `/api/v1/classes/${encodeURIComponent(state.classId)}/labs/${encodeURIComponent(state.activeLabId)}/submissions`
+    );
+    const items = data.items || [];
+    if (items.length === 0) {
+      container.innerHTML = '<p class="muted">Bạn chưa nộp bài nào cho lab này.</p>';
+      return;
+    }
+
+    for (const sub of items) {
+      const card = document.createElement('div');
+      card.className = 'item-card stack-sm';
+      const testInfo =
+        sub.totalTests !== undefined
+          ? `${sub.passedTests}/${sub.totalTests} tests (${sub.compileSuccess ? 'Biên dịch OK' : 'Lỗi biên dịch'})`
+          : 'Đang chờ chấm';
+
+      let publishedHtml = '<p class="muted">Kết quả soát ràng buộc sẽ hiển thị sau khi TA Publish (FAQ-08).</p>';
+      if (sub.published) {
+        const deductionsHtml =
+          (sub.deductions || []).length === 0
+            ? '<p class="muted">Không có khoản trừ.</p>'
+            : sub.deductions
+                .map((d) => {
+                  const appeal = (sub.appeals || []).find(
+                    (a) => a.reviewItemId === d.reviewItemId
+                  );
+                  const evidenceText = (d.evidence || [])
+                    .map((e) => `L${e.line}: ${e.text}`)
+                    .join(' | ');
+                  const appealSection = appeal
+                    ? `<div class="muted">Appeal: <span class="badge badge-${appeal.status}">${appeal.status}</span>${appeal.decisionReason ? ` — Lý do TA: ${appeal.decisionReason}` : ''}</div>`
+                    : `<div class="inline-row">
+                        <input data-appeal-input="${d.reviewItemId}" placeholder="Lý do khiếu nại..." />
+                        <button type="button" class="btn btn-secondary btn-sm" data-appeal-btn="${d.reviewItemId}" data-sub="${sub.submissionId}">Appeal</button>
+                      </div>`;
+                  return `
+                    <div class="item-card stack-sm">
+                      <div>
+                        <strong>${d.constraintId}</strong>: ${d.constraintDescription}
+                        — ${d.removed ? '<em>(Đã gỡ khoản trừ)</em>' : `<strong>-${d.deduction} điểm</strong>`}
+                      </div>
+                      ${evidenceText ? `<div class="muted">Bằng chứng: <code>${evidenceText}</code></div>` : ''}
+                      ${appealSection}
+                    </div>
+                  `;
+                })
+                .join('');
+
+        const adjHtml =
+          (sub.scoreAdjustments || []).length > 0
+            ? `<div class="muted"><strong>Lịch sử điều chỉnh điểm:</strong><ul>${sub.scoreAdjustments
+                .map(
+                  (a) =>
+                    `<li>${a.action}: ${a.oldScore} → ${a.newScore} (bởi <code>${a.decidedBy}</code> lúc ${a.decidedAt}) — ${a.reason}</li>`
+                )
+                .join('')}</ul></div>`
+            : '';
+
+        publishedHtml = `
+          <div><strong>Điểm đã Publish: ${sub.score} / 10</strong> <span class="badge badge-published">published</span></div>
+          ${deductionsHtml}
+          ${adjHtml}
+        `;
+      }
+
+      card.innerHTML = `
+        <div class="inline-row">
+          <code>${sub.submissionId}</code>
+          <span class="badge badge-${sub.status}">${sub.status}</span>
+          <span class="muted">${testInfo}</span>
+        </div>
+        ${publishedHtml}
+      `;
+
+      card.querySelectorAll('[data-appeal-btn]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const reviewItemId = btn.getAttribute('data-appeal-btn');
+          const submissionId = btn.getAttribute('data-sub');
+          const input = card.querySelector(`[data-appeal-input="${reviewItemId}"]`);
+          try {
+            clearAlert();
+            await api(`/api/v1/submissions/${submissionId}/appeals`, {
+              method: 'POST',
+              body: JSON.stringify({ reviewItemId, reason: input.value.trim() }),
+            });
+            showAlert('Đã gửi khiếu nại thành công.', 'success');
+            await loadStudentSubmissions();
+          } catch (err) {
+            showAlert(err.message, 'error');
+          }
+        });
+      });
+
+      container.appendChild(card);
+    }
+  }
+
+  async function loadQueueAndPublishStatus() {
+    const queueBox = $('reviewQueueList');
+    const pubBox = $('publishStatusBox');
+    queueBox.innerHTML = '';
+    if (!state.activeLabId) {
+      pubBox.textContent = 'Chọn hoặc tạo một lab để xem hàng chờ duyệt.';
+      return;
+    }
+
+    const base = `/api/v1/classes/${encodeURIComponent(state.classId)}/labs/${encodeURIComponent(state.activeLabId)}`;
+    const pub = await api(`${base}/publish-status`);
+    pubBox.innerHTML = `Trạng thái Publish: <strong>${pub.canPublish ? 'Sẵn sàng Publish' : 'Chưa thể Publish'}</strong> · Số mục chưa xử lý: <strong>${pub.unreviewedCount}</strong>`;
+
+    const status = $('queueStatusFilter').value;
+    const data = await api(`${base}/review-queue?status=${status}&limit=50`);
+    const items = data.items || [];
+    if (items.length === 0) {
+      queueBox.innerHTML = '<p class="muted">Không có mục nào trong hàng chờ.</p>';
+      return;
+    }
+
+    for (const item of items) {
+      const card = document.createElement('div');
+      card.className = 'item-card stack-sm';
+      const evidenceText = (item.evidence || [])
+        .map((e) => `L${e.line}: ${e.text}`)
+        .join(' | ');
+      const canDecide = item.status === 'pending' || item.verdict === 'unsure';
+      card.innerHTML = `
+        <div class="inline-row">
+          <strong>${item.constraintId}</strong>
+          <span class="badge badge-${item.verdict}">${item.verdict}</span>
+          <span class="badge badge-${item.status}">${item.status}</span>
+          <span class="muted">Sub: <code>${item.submissionId}</code></span>
+          <span class="muted">Item: <code>${item.id}</code></span>
+        </div>
+        <div>${item.constraintDescription} (trừ ${item.suggestedDeduction})</div>
+        ${evidenceText ? `<div class="muted">Bằng chứng: <code>${evidenceText}</code></div>` : ''}
+        ${item.unsureReason ? `<div class="muted">Nguyên nhân unsure: <code>${item.unsureReason}</code></div>` : ''}
+        ${
+          canDecide
+            ? `<div class="inline-row">
+                <button class="btn btn-success btn-sm" data-act="pass">Override: Pass</button>
+                <button class="btn btn-danger btn-sm" data-act="violation">Override: Violation</button>
+                <button class="btn btn-secondary btn-sm" data-act="confirm">Confirm</button>
+              </div>`
+            : `<div class="muted">Đã duyệt bởi <code>${item.reviewedBy}</code> lúc ${item.reviewedAt}</div>`
+        }
+      `;
+      card.querySelectorAll('[data-act]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const act = btn.getAttribute('data-act');
+          const body =
+            act === 'confirm'
+              ? { decision: 'confirm' }
+              : {
+                  decision: 'override',
+                  newVerdict: act,
+                  reason: `TA set ${act} via web UI`,
+                };
+          try {
+            clearAlert();
+            await api(`${base}/review-queue/${item.id}/decision`, {
+              method: 'POST',
+              body: JSON.stringify(body),
+            });
+            showAlert(`Đã cập nhật mục ${item.id}.`, 'success');
+            await loadQueueAndPublishStatus();
+          } catch (err) {
+            showAlert(err.message, 'error');
+          }
+        });
+      });
+      queueBox.appendChild(card);
+    }
+  }
+
+  async function loadTaAppeals() {
+    const box = $('taAppealsList');
+    box.innerHTML = '';
+    if (!state.activeLabId) return;
+    const base = `/api/v1/classes/${encodeURIComponent(state.classId)}/labs/${encodeURIComponent(state.activeLabId)}`;
+    const data = await api(`${base}/appeals`);
+    const items = data.items || [];
+    if (items.length === 0) {
+      box.innerHTML = '<p class="muted">Chưa có khiếu nại nào cho lab này.</p>';
+      return;
+    }
+
+    for (const a of items) {
+      const card = document.createElement('div');
+      card.className = 'item-card stack-sm';
+      card.innerHTML = `
+        <div class="inline-row">
+          <strong>${a.constraintId}</strong>
+          <span class="badge badge-${a.status}">${a.status}</span>
+          <span class="muted">Sub: <code>${a.submissionId}</code></span>
+          <span class="muted">ReviewItem: <code>${a.reviewItemId}</code></span>
+        </div>
+        <div>Lý do sinh viên: ${a.studentReason}</div>
+        ${
+          a.status === 'pending'
+            ? `<div class="inline-row">
+                <input data-reason placeholder="Nhập lý do chấp nhận / bác..." />
+                <button class="btn btn-success btn-sm" data-dec="accept">Accept</button>
+                <button class="btn btn-danger btn-sm" data-dec="reject">Reject</button>
+              </div>`
+            : `<div class="muted">Quyết định bởi <code>${a.decidedBy}</code> lúc ${a.decidedAt} — Lý do: ${a.decisionReason}</div>`
+        }
+      `;
+      card.querySelectorAll('[data-dec]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const decision = btn.getAttribute('data-dec');
+          const reason = card.querySelector('[data-reason]').value.trim();
+          try {
+            clearAlert();
+            await api(`${base}/appeals/${a.id}/decision`, {
+              method: 'POST',
+              body: JSON.stringify({ decision, reason }),
+            });
+            showAlert(`Đã ${decision} appeal.`, 'success');
+            await loadTaAppeals();
+          } catch (err) {
+            showAlert(err.message, 'error');
+          }
+        });
+      });
+      box.appendChild(card);
+    }
+  }
+
+  async function initSession() {
+    if (!state.token) {
+      $('loginSection').classList.remove('hidden');
+      $('workspaceSection').classList.add('hidden');
+      $('userBadge').classList.add('hidden');
+      $('logoutBtn').classList.add('hidden');
+      return;
+    }
+    try {
+      const user = await api('/api/v1/auth/me');
+      state.user = user;
+      $('userBadge').textContent = `${user.username} (${user.role})`;
+      $('userBadge').classList.remove('hidden');
+      $('logoutBtn').classList.remove('hidden');
+      $('loginSection').classList.add('hidden');
+      $('workspaceSection').classList.remove('hidden');
+      $('activeClassLabel').textContent = state.classId;
+      if (user.role === 'student') {
+        $('taView').classList.add('hidden');
+        $('studentView').classList.remove('hidden');
+      } else {
+        $('studentView').classList.add('hidden');
+        $('taView').classList.remove('hidden');
+      }
+      await loadLabs();
+    } catch (err) {
+      showAlert(`Đăng nhập thất bại: ${err.message}`, 'error');
+      state.token = '';
+      sessionStorage.removeItem('leetkob_token');
+    }
+  }
+
+  $('loginForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    clearAlert();
+    state.token = $('tokenInput').value.trim();
+    state.classId = $('classIdInput').value.trim() || 'class-1';
+    sessionStorage.setItem('leetkob_token', state.token);
+    sessionStorage.setItem('leetkob_class', state.classId);
+    await initSession();
+  });
+
+  $('logoutBtn').addEventListener('click', () => {
+    stopLiveTracking();
+    state.token = '';
+    state.user = null;
+    sessionStorage.removeItem('leetkob_token');
+    location.reload();
+  });
+
+  $('labSelect').addEventListener('change', async (e) => {
+    state.activeLabId = e.target.value;
+    renderLabOptions();
+    if (state.user?.role === 'student') {
+      renderStudentLab();
+      await loadStudentSubmissions();
+    } else {
+      await loadQueueAndPublishStatus();
+      await loadTaAppeals();
+    }
+  });
+
+  $('refreshLabsBtn').addEventListener('click', () => loadLabs().catch((e) => showAlert(e.message)));
+  $('refreshQueueBtn').addEventListener('click', () =>
+    loadQueueAndPublishStatus().catch((e) => showAlert(e.message))
+  );
+  $('queueStatusFilter').addEventListener('change', () =>
+    loadQueueAndPublishStatus().catch((e) => showAlert(e.message))
+  );
+  $('refreshAppealsBtn').addEventListener('click', () =>
+    loadTaAppeals().catch((e) => showAlert(e.message))
+  );
+  $('refreshSubmissionsBtn').addEventListener('click', () =>
+    loadStudentSubmissions().catch((e) => showAlert(e.message))
+  );
+  $('addConstraintBtn').addEventListener('click', () => addConstraintRow());
+
+  $('createLabForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      clearAlert();
+      const testCases = JSON.parse($('labTestCases').value);
+      const constraints = Array.from(
+        $('constraintsContainer').querySelectorAll('.constraint-row')
+      ).map((row) => ({
+        id: row.querySelector('[data-field="id"]').value.trim(),
+        type: row.querySelector('[data-field="type"]').value,
+        description: row.querySelector('[data-field="description"]').value.trim(),
+        deduction: Number(row.querySelector('[data-field="deduction"]').value),
+      }));
+      const capRaw = $('labSpendingCap').value.trim();
+      const lab = await api(
+        `/api/v1/classes/${encodeURIComponent(state.classId)}/labs`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            title: $('labTitle').value.trim(),
+            statement: $('labStatement').value,
+            testCases,
+            constraints,
+            ...(capRaw ? { spendingCapUsd: Number(capRaw) } : {}),
+          }),
+        }
+      );
+      state.activeLabId = lab.id;
+      showAlert(`Đã tạo lab "${lab.title}".`, 'success');
+      await loadLabs();
+    } catch (err) {
+      showAlert(err.message, 'error');
+    }
+  });
+
+  $('publishLabBtn').addEventListener('click', async () => {
+    if (!state.activeLabId) return;
+    try {
+      clearAlert();
+      await api(
+        `/api/v1/classes/${encodeURIComponent(state.classId)}/labs/${encodeURIComponent(state.activeLabId)}/publish`,
+        { method: 'POST' }
+      );
+      showAlert('Đã Publish điểm thành công!', 'success');
+      await loadLabs();
+    } catch (err) {
+      showAlert(err.message, 'error');
+    }
+  });
+
+  $('taAdjustForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!state.activeLabId) return;
+    try {
+      clearAlert();
+      const submissionId = $('adjSubmissionId').value.trim();
+      const reviewItemId = $('adjReviewItemId').value.trim();
+      const newScoreRaw = $('adjNewScore').value.trim();
+      const reason = $('adjReason').value.trim();
+      await api(
+        `/api/v1/classes/${encodeURIComponent(state.classId)}/labs/${encodeURIComponent(state.activeLabId)}/submissions/${encodeURIComponent(submissionId)}/adjust`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            ...(reviewItemId
+              ? {
+                  reviewItemId,
+                  removeDeduction: $('adjRemoveDeduction').checked,
+                }
+              : {}),
+            ...(newScoreRaw !== '' ? { newScore: Number(newScoreRaw) } : {}),
+            reason,
+          }),
+        }
+      );
+      showAlert('Đã điều chỉnh điểm và ghi audit log.', 'success');
+      await loadTaAppeals();
+    } catch (err) {
+      showAlert(err.message, 'error');
+    }
+  });
+
+  $('submitCodeForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!state.activeLabId) return;
+    try {
+      clearAlert();
+      const res = await api(
+        `/api/v1/classes/${encodeURIComponent(state.classId)}/labs/${encodeURIComponent(state.activeLabId)}/submissions`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ sourceCode: $('sourceCodeInput').value }),
+        }
+      );
+      showAlert(`Đã nộp bài: ${res.submissionId}`, 'success');
+      renderLiveSnapshot(
+        { submissionId: res.submissionId, status: res.status },
+        'SSE'
+      );
+      await loadStudentSubmissions();
+      void trackSubmissionLive(res.submissionId);
+    } catch (err) {
+      showAlert(err.message, 'error');
+    }
+  });
+
+  // Default 2 constraints (1 hard rule + 1 model constraint) for quick lab creation.
+  addConstraintRow({
+    id: 'C1',
+    type: 'ban-list',
+    description: 'Cấm gọi trực tiếp std::sort',
+    deduction: 3,
+  });
+  addConstraintRow({
+    id: 'C2',
+    type: 'semantic',
+    description: 'Bắt buộc tự cài đặt thuật toán Merge Sort',
+    deduction: 4,
+  });
+
+  void loadVersion();
+  void initSession();
+})();
