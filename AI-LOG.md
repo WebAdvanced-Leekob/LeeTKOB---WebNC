@@ -460,3 +460,39 @@ Rejected:
 - Disabling or weakening existing tests, modifying `ACCESS.md` or committing secrets, faking live deployment URLs/load-test outputs/screenshots/actual costs before running on the live HTTPS host, and using `--network host` in the load test container command.
 - Relying on a hardcoded read-only observability token fallback in production or retrying `5xx` responses in the load test script (which would mask server failures graded by Criterion 4).
 By hand: User requested the PA#5 rubric gap audit, `manual.md` guide, and automated fixes; user will handle live HTTPS deployment, production `.env`, `ACCESS.md`, `pa5` tag/push, walkthrough recording, containerized live load test + screenshot, measured cost update, uptime check, and Classroom ZIP submission.
+
+
+## 2026-12-22 — diagnose GH013 branch protection rejection and document PR workflow
+Tool: Antigravity (Gemini Helium)
+Asked for: Diagnose why `git push origin main` failed with `GH013` after committing `1ab68a6` and guide the safe way to publish the 27 PA#5 commits.
+Kept: GitHub branch protection ruleset enforcing Pull Requests and 2 required status checks (`Quality Gate` and `Eval Gate`); all 27 local commits including `1ab68a6`.
+Changed: Documented a branch-and-PR workflow (`feat/pa5-final-build` → PR → Merge commit) and flagged the 5 unintended template/rubric files plus the `PA4.md => PA4-template.md` rename bundled into `1ab68a6` so the user can restore `PA4.md` cleanly on the PR branch before merging.
+Rejected: Bypassing GitHub rulesets, force-pushing to `main`, or rewriting published commit history.
+By hand: User ran `git commit` (`1ab68a6`) and `git push origin main`, hitting `GH013`, and will create the PR branch, review/merge the PR after both CI checks pass, and sync local `main`.
+
+
+## 2026-12-22 — diagnose Deploy API HTTP 405 organization paused error in CI eval-gate
+Tool: Antigravity (Gemini Helium)
+Asked for: Confirm whether the CI `eval-gate` failure (`recall 40.5%`, `unsure 46.1%`, HTTP 405 `Your Organization is currently paused`) is caused by an API key failure.
+Kept: Guardrail fail-safe behavior verified in production logs — every rejected LLM call cleanly fell back to `unsure` with `0 wrongful deductions` while hard rules still caught `15/37` violations.
+Changed: Appended this diagnostic entry only; no CI workflow (`.github/workflows/ci.yml`) or source files were modified (Ask First per `AGENTS.md`).
+Rejected: Guessing code bugs or weakening `eval-gate` thresholds; traced the failure directly to the provider response body (`status_code: 405`, organization paused/balance issue on Deploy API).
+By hand: User ran GitHub Actions `eval-gate`, pasted the log output, and will either reactivate the Deploy organization / rotate `DEPLOY_API_KEY` or authorize switching `.github/workflows/ci.yml` to Gemini (`GEMINI_API_KEY`) or another OpenAI-compatible provider.
+
+
+## 2026-12-22 — configure new DEPLOY_API_KEY in local gitignored .env and outline GitHub secret update
+Tool: Antigravity (Gemini Helium)
+Asked for: Write the newly provided Deploy API key ([REDACTED]) into local `.env` and list the required GitHub Actions steps to re-run `eval-gate`.
+Kept: `.gitignore` protection excluding `.env` from version control and `.env.example` template free of real secrets.
+Changed: Created local gitignored `.env` copied from `.env.example` with `DEPLOY_API_KEY` set to `[REDACTED]`; did not echo or commit the secret in any tracked file or log.
+Rejected: Hardcoding the API key into source code, `.env.example`, `.github/workflows/ci.yml`, or `AI-LOG.md`, and committing `.env`.
+By hand: User supplied the new key (note: since it was pasted in chat, rotate after grading if sensitive) and will update `DEPLOY_API_KEY` in GitHub Repository Secrets, re-run the failed `Eval Gate` job, and update the production host `.env`.
+
+
+## 2026-12-22 — audit AI-LOG.md and git history for leaked API keys
+Tool: Antigravity (Gemini Helium)
+Asked for: Remove all API keys present in `AI-LOG.md`.
+Kept: Existing `[REDACTED]` markers at lines 326, 485, and 487 and all historical audit entries.
+Changed: Scanned `AI-LOG.md` (and `AI-LOG-template.md`) for `AIza*`, `AQ.*`, `sk-*`, base64 `==` keys, and high-entropy tokens; confirmed zero raw API keys remain in the current file (so no key removal edits were needed). Also checked `git log -p -- AI-LOG.md` without printing secrets and flagged that an older commit (`9ec9a97`, later redacted in `ebc0c67`) still holds a key-like value in Git history, while confirming the newly configured key is absent from Git history.
+Rejected: Rewriting Git history (`git filter-repo` / force-push) without explicit user approval or printing any secret string in tool output or logs.
+By hand: User requested the key audit; user should revoke/rotate the old key from commit `9ec9a97` at its provider if it has not already been invalidated.
