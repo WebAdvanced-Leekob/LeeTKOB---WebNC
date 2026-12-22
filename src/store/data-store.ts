@@ -1,11 +1,16 @@
+import { randomUUID } from 'node:crypto';
 import type { SubmissionQueueStatus } from '../queue/submission-queue.js';
 import type {
+  Appeal,
   AuthUser,
+  DeductionItem,
   Lab,
+  PublishedMarkSummary,
   PublishStatus,
   ReviewItemStatus,
   ReviewQueueItem,
   ReviewQueueResponse,
+  ScoreAdjustment,
   Verdict,
 } from '../types/review-queue.types.js';
 import type {
@@ -36,6 +41,7 @@ export type ReviewDecision =
 
 export interface StoredLab extends Lab {
   status?: 'published';
+  publishedAt?: string;
 }
 
 export interface ReviewQueueFilters {
@@ -60,6 +66,10 @@ interface DataStoreState {
   submissions: Record<string, StoredSubmission>;
   reviewItems: Record<string, StoredReviewQueueItem>;
   passSamplingWindows?: Record<string, PassSamplingWindow>;
+  appeals?: Record<string, Appeal>;
+  removedDeductionItemIds?: Record<string, boolean>;
+  scoreAdjustments?: Record<string, ScoreAdjustment>;
+  manualScoreOverrides?: Record<string, number>;
 }
 
 function createEmptyDataStoreState(): DataStoreState {
@@ -69,6 +79,90 @@ function createEmptyDataStoreState(): DataStoreState {
     submissions: {},
     reviewItems: {},
     passSamplingWindows: {},
+    appeals: {},
+    removedDeductionItemIds: {},
+    scoreAdjustments: {},
+    manualScoreOverrides: {},
+  };
+}
+
+function computeSubmissionMarkFromState(
+  state: DataStoreState,
+  submission: StoredSubmission
+): {
+  isAccepted: boolean;
+  baseScore: number;
+  score: number;
+  deductions: DeductionItem[];
+} {
+  const result = submission.result;
+  const isAccepted = Boolean(
+    result &&
+      result.compileSuccess &&
+      result.totalTests > 0 &&
+      result.passedTests === result.totalTests
+  );
+  // Treat zero-test labs (e.g., seeded/mock labs) as accepted if compileSuccess is true.
+  const acceptedWithEmptyTests = Boolean(
+    result && result.compileSuccess && result.totalTests === 0
+  );
+  const effectiveAccepted = isAccepted || acceptedWithEmptyTests;
+  const baseScore = effectiveAccepted ? 10 : 0;
+
+  const removedMap = state.removedDeductionItemIds ?? {};
+  // FAQ-08: expose only confirmed violations as deductions (never unsure, pass, or rejected proposals).
+  const violationItems = Object.values(state.reviewItems).filter(
+    (item) =>
+      item.submissionId === submission.submissionId &&
+      item.labId === submission.labId &&
+      item.status === 'reviewed' &&
+      item.verdict === 'violation'
+  );
+
+  const deductions: DeductionItem[] = violationItems.map((item) => ({
+    reviewItemId: item.id,
+    constraintId: item.constraintId,
+    constraintDescription: item.constraintDescription,
+    deduction: item.suggestedDeduction,
+    evidence: structuredClone(item.evidence),
+    reason:
+      item.reviewDecision?.decision === 'override'
+        ? (item.reviewDecision.reason ?? null)
+        : null,
+    removed: Boolean(removedMap[item.id]),
+  }));
+
+  // FAQ-11: each constraint is deducted at most once per submission; minimum score is 0.
+  const manualOverride =
+    state.manualScoreOverrides?.[submission.submissionId];
+  if (manualOverride !== undefined) {
+    return {
+      isAccepted: effectiveAccepted,
+      baseScore,
+      score: Math.max(0, Math.min(10, manualOverride)),
+      deductions,
+    };
+  }
+
+  const deductedByConstraint = new Map<string, number>();
+  for (const d of deductions) {
+    if (!d.removed && !deductedByConstraint.has(d.constraintId)) {
+      deductedByConstraint.set(d.constraintId, d.deduction);
+    }
+  }
+  const totalDeduction = Array.from(deductedByConstraint.values()).reduce(
+    (sum, val) => sum + val,
+    0
+  );
+  const score = effectiveAccepted
+    ? Math.max(0, Number((10 - totalDeduction).toFixed(2)))
+    : 0;
+
+  return {
+    isAccepted: effectiveAccepted,
+    baseScore,
+    score,
+    deductions,
   };
 }
 
@@ -401,8 +495,257 @@ export class DataStore {
       if (this.countUnresolved(state, labId) > 0) {
         throw new Error(`Lab '${labId}' still has unreviewed items.`);
       }
-      lab.status = 'published';
-      return { result: structuredClone(lab), changed: true };
+      if (lab.status !== 'published') {
+        lab.status = 'published';
+        lab.publishedAt = new Date().toISOString();
+        return { result: structuredClone(lab), changed: true };
+      }
+      return { result: structuredClone(lab), changed: false };
+    });
+  }
+
+  getSubmissionsByLab(labId: string): StoredSubmission[] {
+    const submissions = Object.values(this.readState().submissions).filter(
+      (s) => s.labId === labId
+    );
+    return structuredClone(submissions);
+  }
+
+  getSubmissionsByStudent(
+    labId: string,
+    studentAnonymousId: string
+  ): StoredSubmission[] {
+    const submissions = Object.values(this.readState().submissions).filter(
+      (s) => s.labId === labId && s.studentAnonymousId === studentAnonymousId
+    );
+    return structuredClone(submissions);
+  }
+
+  getPublishedMarkSummary(submissionId: string): PublishedMarkSummary | null {
+    const state = this.readState();
+    const submission = state.submissions[submissionId];
+    if (!submission) return null;
+    const lab = state.labs[submission.labId];
+    if (!lab || lab.status !== 'published') return null;
+
+    const mark = computeSubmissionMarkFromState(state, submission);
+    const appeals = Object.values(state.appeals ?? {}).filter(
+      (a) => a.submissionId === submissionId
+    );
+    const scoreAdjustments = Object.values(state.scoreAdjustments ?? {}).filter(
+      (adj) => adj.submissionId === submissionId
+    );
+
+    return structuredClone({
+      published: true,
+      publishedAt: lab.publishedAt ?? null,
+      score: mark.score,
+      baseScore: mark.baseScore,
+      isAccepted: mark.isAccepted,
+      deductions: mark.deductions,
+      appeals,
+      scoreAdjustments,
+    });
+  }
+
+  createAppeal(input: {
+    labId: string;
+    submissionId: string;
+    studentAnonymousId: string;
+    reviewItemId: string;
+    constraintId: string;
+    studentReason: string;
+  }): Appeal {
+    return this.updateState((state) => {
+      if (!state.appeals) state.appeals = {};
+      const appeal: Appeal = {
+        id: randomUUID(),
+        labId: input.labId,
+        submissionId: input.submissionId,
+        studentAnonymousId: input.studentAnonymousId,
+        reviewItemId: input.reviewItemId,
+        constraintId: input.constraintId,
+        studentReason: input.studentReason,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+        decidedBy: null,
+        decidedAt: null,
+        decisionReason: null,
+        history: [],
+      };
+      state.appeals[appeal.id] = structuredClone(appeal);
+      return { result: structuredClone(appeal), changed: true };
+    });
+  }
+
+  getAppeal(appealId: string): Appeal | null {
+    return structuredClone(this.readState().appeals?.[appealId] ?? null);
+  }
+
+  getAppealsByLab(labId: string): Appeal[] {
+    const appeals = Object.values(this.readState().appeals ?? {}).filter(
+      (a) => a.labId === labId
+    );
+    return structuredClone(appeals);
+  }
+
+  getAppealsBySubmission(submissionId: string): Appeal[] {
+    const appeals = Object.values(this.readState().appeals ?? {}).filter(
+      (a) => a.submissionId === submissionId
+    );
+    return structuredClone(appeals);
+  }
+
+  decideAppeal(
+    appealId: string,
+    decidedBy: string,
+    decision: 'accept' | 'reject',
+    reason: string
+  ): { appeal: Appeal; adjustment?: ScoreAdjustment } {
+    return this.updateState((state) => {
+      const appeal = state.appeals?.[appealId];
+      if (!appeal) {
+        throw new Error(`Appeal '${appealId}' not found.`);
+      }
+      if (appeal.status !== 'pending') {
+        throw new Error(`Appeal '${appealId}' is already decided.`);
+      }
+      const submission = state.submissions[appeal.submissionId];
+      if (!submission) {
+        throw new Error(`Submission '${appeal.submissionId}' not found.`);
+      }
+
+      const oldScore = computeSubmissionMarkFromState(state, submission).score;
+      const now = new Date().toISOString();
+      const newStatus = decision === 'accept' ? 'accepted' : 'rejected';
+
+      appeal.status = newStatus;
+      appeal.decidedBy = decidedBy;
+      appeal.decidedAt = now;
+      appeal.decisionReason = reason;
+      appeal.history.push({
+        status: newStatus,
+        decidedBy,
+        decidedAt: now,
+        reason,
+      });
+
+      let adjustment: ScoreAdjustment | undefined;
+      if (decision === 'accept') {
+        if (!state.removedDeductionItemIds) state.removedDeductionItemIds = {};
+        state.removedDeductionItemIds[appeal.reviewItemId] = true;
+        if (state.manualScoreOverrides) {
+          delete state.manualScoreOverrides[submission.submissionId];
+        }
+        const newScore = computeSubmissionMarkFromState(
+          state,
+          submission
+        ).score;
+        if (!state.scoreAdjustments) state.scoreAdjustments = {};
+        adjustment = {
+          id: randomUUID(),
+          labId: appeal.labId,
+          submissionId: appeal.submissionId,
+          reviewItemId: appeal.reviewItemId,
+          action: 'appeal_accepted',
+          oldScore,
+          newScore,
+          reason,
+          decidedBy,
+          decidedAt: now,
+        };
+        state.scoreAdjustments[adjustment.id] = structuredClone(adjustment);
+      }
+
+      return {
+        result: {
+          appeal: structuredClone(appeal),
+          ...(adjustment ? { adjustment: structuredClone(adjustment) } : {}),
+        },
+        changed: true,
+      };
+    });
+  }
+
+  adjustSubmissionAfterPublish(
+    labId: string,
+    submissionId: string,
+    decidedBy: string,
+    input: {
+      reviewItemId?: string;
+      removeDeduction?: boolean;
+      newScore?: number;
+      reason: string;
+    }
+  ): { adjustment: ScoreAdjustment; mark: PublishedMarkSummary } {
+    return this.updateState((state) => {
+      const lab = state.labs[labId];
+      if (!lab || lab.status !== 'published') {
+        throw new Error(`Lab '${labId}' is not published.`);
+      }
+      const submission = state.submissions[submissionId];
+      if (!submission || submission.labId !== labId) {
+        throw new Error(`Submission '${submissionId}' not found in this lab.`);
+      }
+
+      const oldScore = computeSubmissionMarkFromState(state, submission).score;
+      const now = new Date().toISOString();
+
+      if (input.reviewItemId) {
+        if (!state.removedDeductionItemIds) state.removedDeductionItemIds = {};
+        state.removedDeductionItemIds[input.reviewItemId] =
+          input.removeDeduction !== false;
+        if (state.manualScoreOverrides) {
+          delete state.manualScoreOverrides[submissionId];
+        }
+      }
+
+      if (input.newScore !== undefined) {
+        if (!state.manualScoreOverrides) state.manualScoreOverrides = {};
+        state.manualScoreOverrides[submissionId] = Math.max(
+          0,
+          Math.min(10, Number(input.newScore.toFixed(2)))
+        );
+      }
+
+      const computed = computeSubmissionMarkFromState(state, submission);
+      if (!state.scoreAdjustments) state.scoreAdjustments = {};
+      const adjustment: ScoreAdjustment = {
+        id: randomUUID(),
+        labId,
+        submissionId,
+        ...(input.reviewItemId ? { reviewItemId: input.reviewItemId } : {}),
+        action: 'ta_override_after_publish',
+        oldScore,
+        newScore: computed.score,
+        reason: input.reason,
+        decidedBy,
+        decidedAt: now,
+      };
+      state.scoreAdjustments[adjustment.id] = structuredClone(adjustment);
+
+      const mark: PublishedMarkSummary = {
+        published: true,
+        publishedAt: lab.publishedAt ?? null,
+        score: computed.score,
+        baseScore: computed.baseScore,
+        isAccepted: computed.isAccepted,
+        deductions: computed.deductions,
+        appeals: Object.values(state.appeals ?? {}).filter(
+          (a) => a.submissionId === submissionId
+        ),
+        scoreAdjustments: Object.values(state.scoreAdjustments).filter(
+          (adj) => adj.submissionId === submissionId
+        ),
+      };
+
+      return {
+        result: {
+          adjustment: structuredClone(adjustment),
+          mark: structuredClone(mark),
+        },
+        changed: true,
+      };
     });
   }
 }
