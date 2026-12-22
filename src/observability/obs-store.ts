@@ -6,6 +6,7 @@
  * and standalone Judge Worker share logs, traces, metrics, and alert history.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import {
   readJsonFile,
@@ -337,7 +338,10 @@ export class ObservabilityStore {
     this.updateState((state) => {
       state.modelEvents.push(full);
       if (state.modelEvents.length > MAX_MODEL_EVENTS) {
-        state.modelEvents.splice(0, state.modelEvents.length - MAX_MODEL_EVENTS);
+        state.modelEvents.splice(
+          0,
+          state.modelEvents.length - MAX_MODEL_EVENTS
+        );
       }
       return { result: undefined, changed: true };
     });
@@ -356,15 +360,21 @@ export class ObservabilityStore {
       }
       return { result: full, changed: true };
     });
-    this.log('warn', 'leetkob-alerts', full.relatedId ?? full.id, full.message, {
-      rule: full.rule,
-      severity: full.severity,
-      status: full.status,
-      ...(full.observedValue !== undefined
-        ? { observedValue: full.observedValue }
-        : {}),
-      ...(full.threshold !== undefined ? { threshold: full.threshold } : {}),
-    });
+    this.log(
+      'warn',
+      'leetkob-alerts',
+      full.relatedId ?? full.id,
+      full.message,
+      {
+        rule: full.rule,
+        severity: full.severity,
+        status: full.status,
+        ...(full.observedValue !== undefined
+          ? { observedValue: full.observedValue }
+          : {}),
+        ...(full.threshold !== undefined ? { threshold: full.threshold } : {}),
+      }
+    );
     return full;
   }
 
@@ -501,9 +511,8 @@ export class ObservabilityStore {
     const sloCompliancePct =
       state.judgeDurationsMs.length === 0
         ? 100
-        : Math.round(
-            (withinSloCount / state.judgeDurationsMs.length) * 10000
-          ) / 100;
+        : Math.round((withinSloCount / state.judgeDurationsMs.length) * 10000) /
+          100;
 
     const effectiveSpendUsd = Math.max(extra.totalSpendUsd, modelEventsSpend);
     const spendPctOfCap =
@@ -578,3 +587,13 @@ export class ObservabilityStore {
 }
 
 export const defaultObsStore = new ObservabilityStore();
+
+const traceContext = new AsyncLocalStorage<{ traceId: string }>();
+
+export function runWithTraceId<T>(traceId: string, fn: () => T): T {
+  return traceContext.run({ traceId }, fn);
+}
+
+export function getActiveTraceId(): string | undefined {
+  return traceContext.getStore()?.traceId;
+}

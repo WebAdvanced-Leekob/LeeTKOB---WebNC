@@ -15,10 +15,7 @@ import {
   notFound,
   unauthorized,
 } from '../errors/problem-details.js';
-import {
-  defaultObsStore,
-  type LogLevel,
-} from '../observability/obs-store.js';
+import { defaultObsStore, type LogLevel } from '../observability/obs-store.js';
 import { defaultSubmissionQueue } from '../queue/submission-queue.js';
 import { defaultDataStore } from '../store/data-store.js';
 
@@ -113,8 +110,7 @@ observabilityRouter.get(
     const level = validLevels.includes(rawLevel as LogLevel)
       ? (rawLevel as LogLevel)
       : undefined;
-    const limit =
-      req.query.limit !== undefined ? Number(req.query.limit) : 100;
+    const limit = req.query.limit !== undefined ? Number(req.query.limit) : 100;
 
     const items = defaultObsStore.getLogs({
       ...(id ? { id } : {}),
@@ -131,7 +127,9 @@ observabilityRouter.get(
   isAuthorizedObsReader,
   (req: Request, res: Response) => {
     const limit = req.query.limit !== undefined ? Number(req.query.limit) : 50;
-    const items = defaultObsStore.getTraces(Number.isFinite(limit) ? limit : 50);
+    const items = defaultObsStore.getTraces(
+      Number.isFinite(limit) ? limit : 50
+    );
     res.status(200).json({ items });
   }
 );

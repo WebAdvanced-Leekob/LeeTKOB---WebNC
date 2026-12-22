@@ -12,7 +12,10 @@
 
 import 'dotenv/config';
 import { randomUUID } from 'node:crypto';
-import { defaultObsStore } from '../observability/obs-store.js';
+import {
+  defaultObsStore,
+  getActiveTraceId,
+} from '../observability/obs-store.js';
 import type {
   ConstraintDefinition,
   ConstraintVerdict,
@@ -284,7 +287,7 @@ export async function evaluateSemanticWithLlm(
     constraints,
     sourceCode,
     labId,
-    traceId,
+    traceId: paramTraceId,
     spendingCapUsd: paramSpendingCapUsd,
     model = process.env.MODEL_NAME || defaultModel,
     apiKey,
@@ -293,6 +296,7 @@ export async function evaluateSemanticWithLlm(
     timeoutMs = Number(process.env.LLM_TIMEOUT_MS) || 30000,
   } = params;
 
+  const traceId = paramTraceId ?? getActiveTraceId();
   // Filter semantic constraints (hard rules handle ban-list constraints)
   const semanticConstraints = constraints.filter(
     (c) =>

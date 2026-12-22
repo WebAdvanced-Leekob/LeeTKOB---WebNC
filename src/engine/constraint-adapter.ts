@@ -13,7 +13,10 @@ import {
   evaluateSemanticWithLlm,
   type ProviderCallFn,
 } from '../checker/llm-client.js';
-import { defaultObsStore } from '../observability/obs-store.js';
+import {
+  defaultObsStore,
+  getActiveTraceId,
+} from '../observability/obs-store.js';
 import type {
   ConstraintDefinition,
   ConstraintVerdict,
@@ -62,13 +65,14 @@ export async function evaluateSubmissionWithEngine(
     timeoutMs,
   } = params;
 
+  const effectiveTraceId = traceId ?? getActiveTraceId();
   // 1. Run syntax-aware hard rules
   const hardStart = new Date();
   const hardRuleVerdicts = checkHardRules(sourceCode, constraints);
   const hardEnd = new Date();
-  if (traceId) {
+  if (effectiveTraceId) {
     defaultObsStore.recordSpan({
-      traceId,
+      traceId: effectiveTraceId,
       parentSpanId: null,
       name: 'constraints.hard_rules',
       service: 'leetkob-worker',
@@ -105,7 +109,7 @@ export async function evaluateSubmissionWithEngine(
     constraints: semanticConstraintsToEvaluate,
     sourceCode,
     labId,
-    traceId,
+    traceId: effectiveTraceId,
     spendingCapUsd,
     callProvider,
     model,

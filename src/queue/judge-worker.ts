@@ -5,7 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { evaluateSubmissionWithEngine } from '../engine/constraint-adapter.js';
-import { defaultObsStore } from '../observability/obs-store.js';
+import { defaultObsStore, runWithTraceId } from '../observability/obs-store.js';
 import { runSandboxCode } from '../sandbox/runner.js';
 import {
   defaultDataStore,
@@ -161,16 +161,17 @@ export class JudgeWorker {
       if (lab && result.status === 'ACCEPTED') {
         let verdicts: ConstraintVerdict[];
         try {
-          verdicts = await evaluateSubmissionWithEngine({
-            statement: lab.statement,
-            sourceCode: job.sourceCode,
-            constraints: lab.constraints,
-            labId: job.labId,
-            traceId: job.submissionId,
-            ...(lab.spendingCapUsd !== undefined
-              ? { spendingCapUsd: lab.spendingCapUsd }
-              : {}),
-          });
+          verdicts = await runWithTraceId(job.submissionId, () =>
+            evaluateSubmissionWithEngine({
+              statement: lab.statement,
+              sourceCode: job.sourceCode,
+              constraints: lab.constraints,
+              labId: job.labId,
+              ...(lab.spendingCapUsd !== undefined
+                ? { spendingCapUsd: lab.spendingCapUsd }
+                : {}),
+            })
+          );
         } catch (error) {
           // Never strand a job: the TA decides every constraint instead.
           console.error(
