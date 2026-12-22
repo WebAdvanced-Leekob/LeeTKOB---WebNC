@@ -71,7 +71,16 @@ curl -fsS https://<PUBLIC_HOST>/version
 - **Alert rule:** `slo_judge_latency_breach` fires when a submission's judge duration exceeds `SLO_JUDGE_LATENCY_MS`, recording an alert event and matching structured warning log. Rehearsal endpoint (TA/Admin only): `POST /api/v1/obs/alerts/test-fire`.
 
 ## 5. Load Test (80 submissions)
-- **Command:** `<FILL_IN_IN_PHASE_5>`
+- **Command:**
+  ```bash
+  docker build -t leetkob-load ./load
+  docker run --rm \
+    -e BASE_URL="https://<PUBLIC_HOST>" \
+    -e TA_TOKEN="<TA_TOKEN>" \
+    -e OBS_TOKEN="<OBS_READONLY_TOKEN>" \
+    -e CLASS_ID="class-1" \
+    leetkob-load
+  ```
 - **Report:** [load/RESULT.md](load/RESULT.md)
 
 ## 6. Incident Post-mortem
