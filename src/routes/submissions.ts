@@ -117,10 +117,13 @@ submissionsRouter.get(
       submission.status;
     const [queueResult] = await defaultSubmissionQueue.getResults(submissionId);
     const result = queueResult ?? submission.result;
+    const publishedSummary =
+      defaultDataStore.getPublishedMarkSummary(submissionId);
 
-    // Allowlist student-visible fields; never serialize internal review data.
+    // Allowlist student-visible fields; never serialize internal review data before publish.
     res.status(200).json({
       submissionId,
+      labId: submission.labId,
       status,
       ...(result
         ? {
@@ -130,6 +133,175 @@ submissionsRouter.get(
             totalTests: result.totalTests,
           }
         : {}),
+      ...(publishedSummary ? publishedSummary : { published: false }),
+    });
+  }
+);
+
+submissionsRouter.get(
+  '/api/v1/classes/:classId/labs/:labId/submissions',
+  authMiddleware,
+  (req: Request<{ classId: string; labId: string }>, res: Response) => {
+    const { classId, labId } = req.params;
+    const user = req.user;
+    const lab = defaultDataStore.getLab(labId);
+    if (!lab || lab.classId !== classId) {
+      notFound(res, req.originalUrl, 'Lab not found in this class.');
+      return;
+    }
+    if (!user) {
+      forbidden(res, req.originalUrl, 'Authentication required.');
+      return;
+    }
+    if (user.role !== 'admin' && !user.assignedClassIds.includes(classId)) {
+      forbidden(
+        res,
+        req.originalUrl,
+        'User is not assigned to this class.',
+        'forbidden-lab-access#FORBIDDEN_LAB_ACCESS',
+        'Unauthorized Class Access'
+      );
+      return;
+    }
+
+    const list =
+      user.role === 'student'
+        ? defaultDataStore.getSubmissionsByStudent(labId, user.id)
+        : defaultDataStore.getSubmissionsByLab(labId);
+
+    const items = list.map((sub) => {
+      const publishedSummary = defaultDataStore.getPublishedMarkSummary(
+        sub.submissionId
+      );
+      return {
+        submissionId: sub.submissionId,
+        labId: sub.labId,
+        studentAnonymousId: sub.studentAnonymousId,
+        status: sub.status,
+        ...(sub.result
+          ? {
+              compileSuccess: sub.result.compileSuccess,
+              compileOutput: sub.result.compileOutput,
+              passedTests: sub.result.passedTests,
+              totalTests: sub.result.totalTests,
+            }
+          : {}),
+        ...(publishedSummary ? publishedSummary : { published: false }),
+      };
+    });
+
+    res.status(200).json({ items });
+  }
+);
+
+/**
+ * Real-time submission status stream (Server-Sent Events).
+ * Sends allowlisted updates only (FAQ-08) until status reaches completed/failed.
+ */
+submissionsRouter.get(
+  '/api/v1/submissions/:submissionId/stream',
+  authMiddleware,
+  async (req: Request<{ submissionId: string }>, res: Response) => {
+    const { submissionId } = req.params;
+    const submission = defaultDataStore.getSubmission(submissionId);
+    if (!submission) {
+      notFound(
+        res,
+        req.originalUrl,
+        'Submission not found.',
+        'submission-not-found',
+        'Submission Not Found'
+      );
+      return;
+    }
+    if (
+      req.user?.role !== 'student' ||
+      req.user.id !== submission.studentAnonymousId
+    ) {
+      forbidden(
+        res,
+        req.originalUrl,
+        'Only the submitting student can stream this submission.'
+      );
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof res.flushHeaders === 'function') {
+      res.flushHeaders();
+    }
+
+    let closed = false;
+    let lastSerialized = '';
+
+    const buildSnapshot = async () => {
+      const current = defaultDataStore.getSubmission(submissionId);
+      const status =
+        (await defaultSubmissionQueue.getStatus(submissionId)) ??
+        current?.status ??
+        submission.status;
+      const [queueResult] =
+        await defaultSubmissionQueue.getResults(submissionId);
+      const result = queueResult ?? current?.result ?? null;
+      const publishedSummary =
+        defaultDataStore.getPublishedMarkSummary(submissionId);
+      return {
+        submissionId,
+        labId: submission.labId,
+        status,
+        ...(result
+          ? {
+              compileSuccess: result.compileSuccess,
+              compileOutput: result.compileOutput,
+              passedTests: result.passedTests,
+              totalTests: result.totalTests,
+            }
+          : {}),
+        ...(publishedSummary ? publishedSummary : { published: false }),
+      };
+    };
+
+    const sendUpdate = async (): Promise<boolean> => {
+      if (closed) return true;
+      const snapshot = await buildSnapshot();
+      const serialized = JSON.stringify(snapshot);
+      if (serialized !== lastSerialized) {
+        lastSerialized = serialized;
+        res.write(`event: status\ndata: ${serialized}\n\n`);
+      }
+      if (snapshot.status === 'completed' || snapshot.status === 'failed') {
+        res.end();
+        closed = true;
+        return true;
+      }
+      return false;
+    };
+
+    const isDone = await sendUpdate();
+    if (isDone) return;
+
+    const pollInterval = setInterval(() => {
+      void sendUpdate().then((done) => {
+        if (done) {
+          clearInterval(pollInterval);
+          clearInterval(heartbeat);
+        }
+      });
+    }, 1000);
+
+    const heartbeat = setInterval(() => {
+      if (!closed) {
+        res.write(': keep-alive\n\n');
+      }
+    }, 15000);
+
+    req.on('close', () => {
+      closed = true;
+      clearInterval(pollInterval);
+      clearInterval(heartbeat);
     });
   }
 );
