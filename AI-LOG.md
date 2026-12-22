@@ -496,3 +496,14 @@ Kept: Existing `[REDACTED]` markers at lines 326, 485, and 487 and all historica
 Changed: Scanned `AI-LOG.md` (and `AI-LOG-template.md`) for `AIza*`, `AQ.*`, `sk-*`, base64 `==` keys, and high-entropy tokens; confirmed zero raw API keys remain in the current file (so no key removal edits were needed). Also checked `git log -p -- AI-LOG.md` without printing secrets and flagged that an older commit (`9ec9a97`, later redacted in `ebc0c67`) still holds a key-like value in Git history, while confirming the newly configured key is absent from Git history.
 Rejected: Rewriting Git history (`git filter-repo` / force-push) without explicit user approval or printing any secret string in tool output or logs.
 By hand: User requested the key audit; user should revoke/rotate the old key from commit `9ec9a97` at its provider if it has not already been invalidated.
+
+
+## 2026-12-22 — stabilize Deploy API determinism and verbatim evidence prompt for CI eval-gate flakiness
+Tool: Antigravity (Gemini Helium)
+Asked for: Diagnose and fix the `eval-gate` failure on `custom-cases` where `sort-merge/s11` (`C2`) returned `unsure` (`recall 87.5% < 90.0%`).
+Kept: All `custom-cases/` files, `labels.jsonl`, `dev-set/`, `eval.mjs`, strict evidence verification guardrails (`src/checker/guardrails.ts`), and all existing tests untouched.
+Changed:
+- In `src/checker/llm-client.ts`: set `temperature: 0` in `callDeployApi()` request payload (previously omitted, defaulting to server-side non-deterministic sampling) to eliminate flaky `violation -> unsure` flips across CI runs.
+- In `src/checker/prompt-sanitizer.ts`: clarified rule 2 (function names alone do not establish compliance when the body delegates to another algorithm/container) and rule 3 (copy exact verbatim line after `"| "` without the line-number prefix, preserving spacing and `>>` brackets so strict evidence checks pass).
+Rejected: Editing `custom-cases/labels.jsonl`, `s11.cpp`, or `eval.mjs`, or loosening `verifyEvidenceLines` in `guardrails.ts`.
+By hand: User confirmed the new `DEPLOY_API_KEY` passed `dev-set` and shared the `custom-cases` `eval-gate` failure log; user will commit, push, and verify the re-run in GitHub Actions.

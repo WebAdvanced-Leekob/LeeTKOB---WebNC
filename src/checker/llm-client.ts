@@ -92,6 +92,7 @@ export async function callDeployApi(
       },
       body: JSON.stringify({
         model,
+        temperature: 0,
         messages: [{ role: 'user', content: prompt }],
         response_format: { type: 'json_object' },
       }),
