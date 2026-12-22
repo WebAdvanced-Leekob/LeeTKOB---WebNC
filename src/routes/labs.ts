@@ -28,9 +28,13 @@ function serializeLabForUser(lab: StoredLab, user: AuthUser) {
   };
 }
 
-labsRouter.get('/api/v1/auth/me', authMiddleware, (req: Request, res: Response) => {
-  res.status(200).json(req.user);
-});
+labsRouter.get(
+  '/api/v1/auth/me',
+  authMiddleware,
+  (req: Request, res: Response) => {
+    res.status(200).json(req.user);
+  }
+);
 
 labsRouter.get(
   '/api/v1/classes/:classId/labs',

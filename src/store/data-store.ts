@@ -98,9 +98,9 @@ function computeSubmissionMarkFromState(
   const result = submission.result;
   const isAccepted = Boolean(
     result &&
-      result.compileSuccess &&
-      result.totalTests > 0 &&
-      result.passedTests === result.totalTests
+    result.compileSuccess &&
+    result.totalTests > 0 &&
+    result.passedTests === result.totalTests
   );
   // Treat zero-test labs (e.g., seeded/mock labs) as accepted if compileSuccess is true.
   const acceptedWithEmptyTests = Boolean(
@@ -133,8 +133,7 @@ function computeSubmissionMarkFromState(
   }));
 
   // FAQ-11: each constraint is deducted at most once per submission; minimum score is 0.
-  const manualOverride =
-    state.manualScoreOverrides?.[submission.submissionId];
+  const manualOverride = state.manualScoreOverrides?.[submission.submissionId];
   if (manualOverride !== undefined) {
     return {
       isAccepted: effectiveAccepted,

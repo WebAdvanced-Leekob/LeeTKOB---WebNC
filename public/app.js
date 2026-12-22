@@ -46,7 +46,8 @@
   async function loadVersion() {
     try {
       const info = await fetch('/version').then((r) => r.json());
-      $('versionFooter').textContent = `Version: ${info.shortCommit} (${info.version})`;
+      $('versionFooter').textContent =
+        `Version: ${info.shortCommit} (${info.version})`;
     } catch {
       $('versionFooter').textContent = 'Version: unavailable';
     }
@@ -89,7 +90,10 @@
       opt.textContent = `${lab.title} [${lab.status || 'draft'}]`;
       sel.appendChild(opt);
     }
-    if (!state.activeLabId || !state.labs.some((l) => l.id === state.activeLabId)) {
+    if (
+      !state.activeLabId ||
+      !state.labs.some((l) => l.id === state.activeLabId)
+    ) {
       state.activeLabId = state.labs[0]?.id || '';
     }
     sel.value = state.activeLabId;
@@ -100,7 +104,9 @@
   }
 
   async function loadLabs() {
-    const data = await api(`/api/v1/classes/${encodeURIComponent(state.classId)}/labs`);
+    const data = await api(
+      `/api/v1/classes/${encodeURIComponent(state.classId)}/labs`
+    );
     state.labs = data.items || [];
     renderLabOptions();
     if (state.user?.role === 'student') {
@@ -217,7 +223,8 @@
     );
     const items = data.items || [];
     if (items.length === 0) {
-      container.innerHTML = '<p class="muted">Bạn chưa nộp bài nào cho lab này.</p>';
+      container.innerHTML =
+        '<p class="muted">Bạn chưa nộp bài nào cho lab này.</p>';
       return;
     }
 
@@ -229,7 +236,8 @@
           ? `${sub.passedTests}/${sub.totalTests} tests (${sub.compileSuccess ? 'Biên dịch OK' : 'Lỗi biên dịch'})`
           : 'Đang chờ chấm';
 
-      let publishedHtml = '<p class="muted">Kết quả soát ràng buộc sẽ hiển thị sau khi TA Publish (FAQ-08).</p>';
+      let publishedHtml =
+        '<p class="muted">Kết quả soát ràng buộc sẽ hiển thị sau khi TA Publish (FAQ-08).</p>';
       if (sub.published) {
         const deductionsHtml =
           (sub.deductions || []).length === 0
@@ -291,12 +299,17 @@
         btn.addEventListener('click', async () => {
           const reviewItemId = btn.getAttribute('data-appeal-btn');
           const submissionId = btn.getAttribute('data-sub');
-          const input = card.querySelector(`[data-appeal-input="${reviewItemId}"]`);
+          const input = card.querySelector(
+            `[data-appeal-input="${reviewItemId}"]`
+          );
           try {
             clearAlert();
             await api(`/api/v1/submissions/${submissionId}/appeals`, {
               method: 'POST',
-              body: JSON.stringify({ reviewItemId, reason: input.value.trim() }),
+              body: JSON.stringify({
+                reviewItemId,
+                reason: input.value.trim(),
+              }),
             });
             showAlert('Đã gửi khiếu nại thành công.', 'success');
             await loadStudentSubmissions();
@@ -327,7 +340,8 @@
     const data = await api(`${base}/review-queue?status=${status}&limit=50`);
     const items = data.items || [];
     if (items.length === 0) {
-      queueBox.innerHTML = '<p class="muted">Không có mục nào trong hàng chờ.</p>';
+      queueBox.innerHTML =
+        '<p class="muted">Không có mục nào trong hàng chờ.</p>';
       return;
     }
 
@@ -503,7 +517,9 @@
     }
   });
 
-  $('refreshLabsBtn').addEventListener('click', () => loadLabs().catch((e) => showAlert(e.message)));
+  $('refreshLabsBtn').addEventListener('click', () =>
+    loadLabs().catch((e) => showAlert(e.message))
+  );
   $('refreshQueueBtn').addEventListener('click', () =>
     loadQueueAndPublishStatus().catch((e) => showAlert(e.message))
   );
@@ -528,7 +544,9 @@
       ).map((row) => ({
         id: row.querySelector('[data-field="id"]').value.trim(),
         type: row.querySelector('[data-field="type"]').value,
-        description: row.querySelector('[data-field="description"]').value.trim(),
+        description: row
+          .querySelector('[data-field="description"]')
+          .value.trim(),
         deduction: Number(row.querySelector('[data-field="deduction"]').value),
       }));
       const capRaw = $('labSpendingCap').value.trim();

@@ -37,7 +37,11 @@ appealsRouter.post(
       return;
     }
 
-    if (!user || user.role !== 'student' || user.id !== submission.studentAnonymousId) {
+    if (
+      !user ||
+      user.role !== 'student' ||
+      user.id !== submission.studentAnonymousId
+    ) {
       forbidden(
         res,
         req.originalUrl,
@@ -59,7 +63,8 @@ appealsRouter.post(
         type: `${PROBLEM_BASE_URL}/lab-not-published`,
         title: 'Lab Not Published',
         status: 409,
-        detail: 'Appeals can only be submitted after the lab marks are published.',
+        detail:
+          'Appeals can only be submitted after the lab marks are published.',
         instance: req.originalUrl,
       });
       return;
@@ -67,7 +72,10 @@ appealsRouter.post(
 
     if (lab.publishedAt) {
       const publishedMs = Date.parse(lab.publishedAt);
-      if (Number.isFinite(publishedMs) && Date.now() - publishedMs > APPEAL_WINDOW_MS) {
+      if (
+        Number.isFinite(publishedMs) &&
+        Date.now() - publishedMs > APPEAL_WINDOW_MS
+      ) {
         sendProblemDetails(res, {
           type: `${PROBLEM_BASE_URL}/appeal-window-expired`,
           title: 'Appeal Window Expired',
