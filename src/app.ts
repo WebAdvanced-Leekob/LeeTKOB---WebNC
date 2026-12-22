@@ -9,8 +9,10 @@ import {
   PROBLEM_BASE_URL,
   sendProblemDetails,
 } from './errors/problem-details.js';
+import { defaultObsStore } from './observability/obs-store.js';
 import { appealsRouter } from './routes/appeals.js';
 import { labsRouter } from './routes/labs.js';
+import { observabilityRouter } from './routes/observability.js';
 import { reviewActionsRouter } from './routes/review-actions.js';
 import { reviewQueueRouter } from './routes/review-queue.js';
 import { submissionsRouter } from './routes/submissions.js';
@@ -23,6 +25,28 @@ const publicDir = path.resolve(currentDir, '..', 'public');
 // Labs carry full test data (dev-set sort-merge is ~120 KB), above express' 100 KB default.
 app.use(express.json({ limit: '5mb' }));
 app.use(express.static(publicDir));
+
+// Record HTTP request rate & error metrics (skip /api/v1/obs polling noise).
+app.use((req: Request, res: Response, next: NextFunction) => {
+  if (req.path.startsWith('/api/v1/obs/')) {
+    next();
+    return;
+  }
+  const startedAt = Date.now();
+  res.on('finish', () => {
+    defaultObsStore.recordHttpEvent({
+      method: req.method,
+      path: req.path,
+      status: res.statusCode,
+      durationMs: Date.now() - startedAt,
+    });
+  });
+  next();
+});
+
+app.get('/ops', (_req: Request, res: Response) => {
+  res.sendFile(path.join(publicDir, 'ops.html'));
+});
 
 app.get('/healthz', (_req: Request, res: Response) => {
   res.status(200).json({ status: 'ok', service: 'leetkob-api' });
@@ -37,6 +61,7 @@ app.use(labsRouter);
 app.use(submissionsRouter);
 app.use(reviewActionsRouter);
 app.use(appealsRouter);
+app.use(observabilityRouter);
 
 // Body-parser failures (malformed JSON, oversized body) must also be RFC 9457 problem details.
 app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
