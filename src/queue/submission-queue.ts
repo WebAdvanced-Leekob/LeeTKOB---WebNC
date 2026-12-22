@@ -20,6 +20,7 @@ interface QueueState {
   jobs: Record<string, SubmissionJob>;
   statuses: Record<string, SubmissionQueueStatus>;
   results: Record<string, SandboxExecutionResult[]>;
+  enqueuedAt?: Record<string, string>;
 }
 
 function createEmptyQueueState(): QueueState {
@@ -28,6 +29,7 @@ function createEmptyQueueState(): QueueState {
     jobs: {},
     statuses: {},
     results: {},
+    enqueuedAt: {},
   };
 }
 
@@ -75,6 +77,10 @@ export class SubmissionQueue {
       const snapshot = structuredClone(job);
       state.jobs[job.submissionId] = snapshot;
       state.statuses[job.submissionId] = 'queued';
+      if (!state.enqueuedAt) state.enqueuedAt = {};
+      if (!state.enqueuedAt[job.submissionId]) {
+        state.enqueuedAt[job.submissionId] = new Date().toISOString();
+      }
       state.queue.push(snapshot);
       return { result: undefined, changed: true };
     });
@@ -169,6 +175,28 @@ export class SubmissionQueue {
   async getResults(submissionId: string): Promise<SandboxExecutionResult[]> {
     const state = this.readState();
     return structuredClone(state.results[submissionId] ?? []);
+  }
+
+  /**
+   * Returns current queue depth and age (in ms) of the oldest queued job.
+   */
+  getQueueMetrics(): { depth: number; oldestQueuedAgeMs: number } {
+    const state = this.readState();
+    const depth = state.queue.length;
+    if (depth === 0) {
+      return { depth: 0, oldestQueuedAgeMs: 0 };
+    }
+    const now = Date.now();
+    const enqueuedMap = state.enqueuedAt ?? {};
+    let oldestMs = 0;
+    for (const job of state.queue) {
+      const ts = enqueuedMap[job.submissionId];
+      if (ts) {
+        const age = Math.max(0, now - Date.parse(ts));
+        if (age > oldestMs) oldestMs = age;
+      }
+    }
+    return { depth, oldestQueuedAgeMs: oldestMs };
   }
 
   /**

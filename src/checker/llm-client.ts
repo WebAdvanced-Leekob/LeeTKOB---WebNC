@@ -12,6 +12,7 @@
 
 import 'dotenv/config';
 import { randomUUID } from 'node:crypto';
+import { defaultObsStore } from '../observability/obs-store.js';
 import type {
   ConstraintDefinition,
   ConstraintVerdict,
@@ -44,6 +45,7 @@ export interface EvaluateSemanticParams {
   constraints: ConstraintDefinition[];
   sourceCode: string;
   labId?: string;
+  traceId?: string;
   spendingCapUsd?: number;
   model?: string;
   apiKey?: string;
@@ -282,6 +284,7 @@ export async function evaluateSemanticWithLlm(
     constraints,
     sourceCode,
     labId,
+    traceId,
     spendingCapUsd: paramSpendingCapUsd,
     model = process.env.MODEL_NAME || defaultModel,
     apiKey,
@@ -359,17 +362,53 @@ export async function evaluateSemanticWithLlm(
     });
 
   let providerResult: ProviderCallResult;
+  const modelStart = new Date();
   try {
     providerResult = await withTimeout(
       providerFn(sanitizedPrompt, model),
       timeoutMs
     );
   } catch (error) {
+    const modelEnd = new Date();
+    const durationMs = modelEnd.getTime() - modelStart.getTime();
     const isTimeout =
       error instanceof Error && error.message.includes('timed out');
     const msg = error instanceof Error ? error.message : String(error);
     if (!isTimeout && process.env.NODE_ENV !== 'test') {
       console.warn(`[LLM Client Warning] ${msg}`);
+    }
+    const callTraceId = traceId ?? labId ?? 'llm-call';
+    defaultObsStore.recordModelCall({
+      traceId: callTraceId,
+      model,
+      promptTokens: 0,
+      completionTokens: 0,
+      costUsd: 0,
+      latencyMs: durationMs,
+      status: isTimeout ? 'timeout' : 'error',
+    });
+    if (traceId) {
+      defaultObsStore.recordSpan({
+        traceId,
+        parentSpanId: null,
+        name: 'model.call',
+        service: 'leetkob-worker',
+        startTime: modelStart.toISOString(),
+        endTime: modelEnd.toISOString(),
+        durationMs,
+        status: 'error',
+        attributes: {
+          model,
+          reason: isTimeout ? 'timeout' : 'provider_error',
+        },
+      });
+      defaultObsStore.log(
+        'error',
+        'leetkob-llm',
+        traceId,
+        `Model call failed (${isTimeout ? 'timeout' : 'error'})`,
+        { model, latencyMs: durationMs }
+      );
     }
     return semanticConstraints.map((c) => ({
       constraintId: c.id,
@@ -380,6 +419,7 @@ export async function evaluateSemanticWithLlm(
       decidedBy: 'llm',
     }));
   }
+  const modelEnd = new Date();
 
   // 3. Compute cost and record call log
   const promptTokens = providerResult.promptTokens;
@@ -390,6 +430,51 @@ export async function evaluateSemanticWithLlm(
   const costUsd =
     (promptTokens / 1_000_000) * pricing.costPerMillionPromptTokens +
     (completionTokens / 1_000_000) * pricing.costPerMillionCompletionTokens;
+
+  const callTraceId = traceId ?? providerResult.requestId;
+  defaultObsStore.recordModelCall({
+    traceId: callTraceId,
+    model,
+    promptTokens,
+    completionTokens,
+    costUsd,
+    latencyMs: providerResult.latencyMs,
+    status: 'ok',
+  });
+  if (traceId) {
+    defaultObsStore.recordSpan({
+      traceId,
+      parentSpanId: null,
+      name: 'model.call',
+      service: 'leetkob-worker',
+      startTime: modelStart.toISOString(),
+      endTime: modelEnd.toISOString(),
+      durationMs:
+        providerResult.latencyMs || modelEnd.getTime() - modelStart.getTime(),
+      status: 'ok',
+      attributes: {
+        model,
+        providerRequestId: providerResult.requestId,
+        promptTokens,
+        completionTokens,
+        totalTokens,
+        costUsd: Number(costUsd.toFixed(6)),
+      },
+    });
+    defaultObsStore.log(
+      'info',
+      'leetkob-llm',
+      traceId,
+      `Model call completed using ${model}`,
+      {
+        model,
+        promptTokens,
+        completionTokens,
+        costUsd: Number(costUsd.toFixed(6)),
+        latencyMs: providerResult.latencyMs,
+      }
+    );
+  }
 
   try {
     await appendCallLog(

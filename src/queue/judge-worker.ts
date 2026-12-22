@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { evaluateSubmissionWithEngine } from '../engine/constraint-adapter.js';
+import { defaultObsStore } from '../observability/obs-store.js';
 import { runSandboxCode } from '../sandbox/runner.js';
 import {
   defaultDataStore,
@@ -88,8 +89,33 @@ export class JudgeWorker {
         return true;
       }
 
+      const jobStart = new Date();
+      const enqueuedAt = this.dataStore
+        ? defaultObsStore.consumeEnqueuedAt(job.submissionId)
+        : null;
+      if (enqueuedAt) {
+        defaultObsStore.recordSpan({
+          traceId: job.submissionId,
+          parentSpanId: null,
+          name: 'queue.wait',
+          service: 'leetkob-queue',
+          startTime: enqueuedAt,
+          endTime: jobStart.toISOString(),
+          durationMs: Math.max(0, jobStart.getTime() - Date.parse(enqueuedAt)),
+          status: 'ok',
+        });
+      }
+      defaultObsStore.log(
+        'info',
+        'leetkob-worker',
+        job.submissionId,
+        'Worker dequeued submission and started sandbox judge',
+        { labId: job.labId }
+      );
+
       let result: SandboxExecutionResult;
       let failed = false;
+      const sandboxStart = new Date();
       try {
         result = await runSandboxCode({
           sourceCode: job.sourceCode,
@@ -112,6 +138,23 @@ export class JudgeWorker {
           stderr: errorMessage,
         };
       }
+      const sandboxEnd = new Date();
+      defaultObsStore.recordSpan({
+        traceId: job.submissionId,
+        parentSpanId: null,
+        name: 'sandbox.judge',
+        service: 'leetkob-worker',
+        startTime: sandboxStart.toISOString(),
+        endTime: sandboxEnd.toISOString(),
+        durationMs: sandboxEnd.getTime() - sandboxStart.getTime(),
+        status: failed ? 'error' : 'ok',
+        attributes: {
+          sandboxStatus: result.status,
+          passedTests: result.passedTests,
+          totalTests: result.totalTests,
+          compileSuccess: result.compileSuccess,
+        },
+      });
 
       const lab = this.dataStore.getLab(job.labId);
       const items: { item: StoredReviewQueueItem; randomValue?: number }[] = [];
@@ -123,6 +166,7 @@ export class JudgeWorker {
             sourceCode: job.sourceCode,
             constraints: lab.constraints,
             labId: job.labId,
+            traceId: job.submissionId,
             ...(lab.spendingCapUsd !== undefined
               ? { spendingCapUsd: lab.spendingCapUsd }
               : {}),
@@ -168,6 +212,7 @@ export class JudgeWorker {
         }
       }
 
+      const storeStart = new Date();
       if (stored) {
         this.dataStore.completeSubmission(job.submissionId, result, items);
       } else {
@@ -182,6 +227,35 @@ export class JudgeWorker {
       }
       await this.queue.storeResult(job.submissionId, result);
       if (failed) await this.queue.markFailed(job.submissionId);
+      const storeEnd = new Date();
+      defaultObsStore.recordSpan({
+        traceId: job.submissionId,
+        parentSpanId: null,
+        name: 'verdict.store',
+        service: 'leetkob-worker',
+        startTime: storeStart.toISOString(),
+        endTime: storeEnd.toISOString(),
+        durationMs: storeEnd.getTime() - storeStart.getTime(),
+        status: 'ok',
+        attributes: { reviewItemsCount: items.length },
+      });
+      const totalJudgeMs = storeEnd.getTime() - jobStart.getTime();
+      defaultObsStore.recordJudgeCompleted(
+        job.submissionId,
+        totalJudgeMs,
+        items.map((x) => x.item.verdict)
+      );
+      defaultObsStore.log(
+        failed ? 'error' : 'info',
+        'leetkob-worker',
+        job.submissionId,
+        `Submission judging finished with status ${result.status}`,
+        {
+          sandboxStatus: result.status,
+          durationMs: totalJudgeMs,
+          reviewItemsCount: items.length,
+        }
+      );
       return true;
     } finally {
       this.isProcessing = false;

@@ -8,6 +8,7 @@ import {
   sendProblemDetails,
 } from '../errors/problem-details.js';
 import { authMiddleware } from '../middlewares/auth.middleware.js';
+import { defaultObsStore } from '../observability/obs-store.js';
 import { defaultSubmissionQueue } from '../queue/submission-queue.js';
 import { defaultDataStore } from '../store/data-store.js';
 import type { SubmissionJob } from '../types/sandbox.types.js';
@@ -52,6 +53,7 @@ submissionsRouter.post(
       return;
     }
 
+    const submitStart = new Date();
     const job: SubmissionJob = {
       submissionId: randomUUID(),
       labId,
@@ -62,10 +64,52 @@ submissionsRouter.post(
     defaultDataStore.createSubmission(job);
     try {
       await defaultSubmissionQueue.enqueue(job);
+      const submitEnd = new Date();
+      defaultObsStore.markEnqueued(job.submissionId, submitEnd.toISOString());
+      defaultObsStore.recordSpan({
+        traceId: job.submissionId,
+        parentSpanId: null,
+        name: 'http.submit',
+        service: 'leetkob-api',
+        startTime: submitStart.toISOString(),
+        endTime: submitEnd.toISOString(),
+        durationMs: submitEnd.getTime() - submitStart.getTime(),
+        status: 'ok',
+        attributes: {
+          labId,
+          codeLengthBytes: Buffer.byteLength(sourceCode, 'utf8'),
+        },
+      });
+      defaultObsStore.log(
+        'info',
+        'leetkob-api',
+        job.submissionId,
+        'Submission accepted and enqueued',
+        { labId, codeLengthBytes: Buffer.byteLength(sourceCode, 'utf8') }
+      );
       res
         .status(202)
         .json({ submissionId: job.submissionId, status: 'queued' });
     } catch {
+      const submitEnd = new Date();
+      defaultObsStore.recordSpan({
+        traceId: job.submissionId,
+        parentSpanId: null,
+        name: 'http.submit',
+        service: 'leetkob-api',
+        startTime: submitStart.toISOString(),
+        endTime: submitEnd.toISOString(),
+        durationMs: submitEnd.getTime() - submitStart.getTime(),
+        status: 'error',
+        attributes: { labId, error: 'enqueue_failed' },
+      });
+      defaultObsStore.log(
+        'error',
+        'leetkob-api',
+        job.submissionId,
+        'Failed to enqueue submission',
+        { labId }
+      );
       sendProblemDetails(res, {
         type: `${PROBLEM_BASE_URL}/submission-queue-error`,
         title: 'Submission Queue Error',
