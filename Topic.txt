@@ -1,0 +1,11 @@
+Project milestone, same teams, 3% of the course, 100 points. The rubric is attached — read it before you start.
+
+Due Wednesday, December 23, 2026, 22:00 (moved from Wednesday, December 16; the rubric is updated). Tag the commit you submit pa5 and push the tag; the repository stays public. PA5.md at the root (public URL and version endpoint, deploy and roll back, the FAQ entries you rely on, observability tools, SLO and alert, the load-test command and load/RESULT.md, the post-mortem, and the link to your walkthrough recording), ACCESS.md in the zip but never committed, AI-LOG.md and SELF_ASSESSMENT_REPORT.md.
+
+Marking window: Thursday, December 24 to Wednesday, December 30, 2026, 22:00. Keep the deployment up and running the commit tagged pa5 until the window closes. You may keep improving the project after that: PA#6 scores the version you demo in your slot.
+
+Hand in from one member's <StudentID>@student.hcmus.edu.vn account: one zip of the repository including .git, named <StudentID1>-<StudentID2>-<StudentID3>_<total>.zip (IDs in ascending order, the total you claim).
+
+Late work: up to 2 hours late loses 20%, 2 to 24 hours late loses 50%, more than 24 hours late is not accepted.
+
+Questions: comment here.

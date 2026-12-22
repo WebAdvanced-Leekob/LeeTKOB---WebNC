@@ -13,6 +13,10 @@ import {
   evaluateSemanticWithLlm,
   type ProviderCallFn,
 } from '../checker/llm-client.js';
+import {
+  defaultObsStore,
+  getActiveTraceId,
+} from '../observability/obs-store.js';
 import type {
   ConstraintDefinition,
   ConstraintVerdict,
@@ -23,6 +27,7 @@ export interface EvaluateWithEngineParams {
   sourceCode: string;
   constraints: ConstraintDefinition[];
   labId?: string;
+  traceId?: string;
   spendingCapUsd?: number;
   callProvider?: ProviderCallFn;
   model?: string;
@@ -51,6 +56,7 @@ export async function evaluateSubmissionWithEngine(
     sourceCode,
     constraints,
     labId,
+    traceId,
     spendingCapUsd,
     callProvider,
     model,
@@ -59,8 +65,29 @@ export async function evaluateSubmissionWithEngine(
     timeoutMs,
   } = params;
 
+  const effectiveTraceId = traceId ?? getActiveTraceId();
   // 1. Run syntax-aware hard rules
+  const hardStart = new Date();
   const hardRuleVerdicts = checkHardRules(sourceCode, constraints);
+  const hardEnd = new Date();
+  if (effectiveTraceId) {
+    defaultObsStore.recordSpan({
+      traceId: effectiveTraceId,
+      parentSpanId: null,
+      name: 'constraints.hard_rules',
+      service: 'leetkob-worker',
+      startTime: hardStart.toISOString(),
+      endTime: hardEnd.toISOString(),
+      durationMs: hardEnd.getTime() - hardStart.getTime(),
+      status: 'ok',
+      attributes: {
+        constraintCount: constraints.length,
+        hardRuleVerdicts: hardRuleVerdicts.filter(
+          (v) => v.decidedBy === 'hard_rule'
+        ).length,
+      },
+    });
+  }
 
   // Identify semantic constraints that need LLM evaluation
   const semanticConstraintsToEvaluate = constraints.filter((c) => {
@@ -82,6 +109,7 @@ export async function evaluateSubmissionWithEngine(
     constraints: semanticConstraintsToEvaluate,
     sourceCode,
     labId,
+    traceId: effectiveTraceId,
     spendingCapUsd,
     callProvider,
     model,

@@ -3,6 +3,7 @@ dist/
 build/
 .env
 .env.local
+ACCESS.md
 *.log
 .DS_Store
 coverage/

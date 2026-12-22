@@ -19,15 +19,18 @@ console.log(
 let activeJob: Promise<void> | undefined;
 const workerTimer = setInterval(() => {
   if (activeJob) return;
-  activeJob = defaultJudgeWorker
-    .processNext()
-    .then(() => {})
-    .catch((error: unknown) => {
+  activeJob = (async () => {
+    try {
+      // Drain queued jobs back-to-back instead of waiting a full poll interval per submission.
+      while (!shuttingDown && (await defaultJudgeWorker.processNext())) {
+        // Keep draining until queue is empty or shutdown begins.
+      }
+    } catch (error: unknown) {
       console.error('Judge worker failed:', error);
-    })
-    .finally(() => {
+    } finally {
       activeJob = undefined;
-    });
+    }
+  })();
 }, POLL_INTERVAL_MS);
 
 let shuttingDown = false;

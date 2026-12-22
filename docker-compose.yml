@@ -3,6 +3,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        APP_COMMIT_HASH: "${APP_COMMIT_HASH:-dev}"
     env_file:
       - .env
     environment:
@@ -10,6 +12,9 @@ services:
       PORT: "3000"
       QUEUE_STORE_PATH: /app/.leetkob-data/submission-queue.json
       DATA_STORE_PATH: /app/.leetkob-data/data-store.json
+      OBS_STORE_PATH: /app/.leetkob-data/obs-store.json
+      CALL_LOG_PATH: /app/.leetkob-data/call_log.jsonl
+      APP_COMMIT_HASH: "${APP_COMMIT_HASH:-dev}"
     ports:
       - "3000:3000"
     volumes:
@@ -30,6 +35,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        APP_COMMIT_HASH: "${APP_COMMIT_HASH:-dev}"
     command: ["npm", "run", "start:worker"]
     env_file:
       - .env
@@ -39,9 +46,11 @@ services:
       DOCKER_HOST: unix:///var/run/docker.sock
       QUEUE_STORE_PATH: /app/.leetkob-data/submission-queue.json
       DATA_STORE_PATH: /app/.leetkob-data/data-store.json
+      OBS_STORE_PATH: /app/.leetkob-data/obs-store.json
       # /app belongs to root and the worker runs as `node`: keep the call log
       # (provider request IDs, tokens, cost) on the writable, persistent volume.
       CALL_LOG_PATH: /app/.leetkob-data/call_log.jsonl
+      APP_COMMIT_HASH: "${APP_COMMIT_HASH:-dev}"
     # Set DOCKER_GID in .env to the host socket's group ID on Linux.
     group_add:
       - "${DOCKER_GID:-0}"

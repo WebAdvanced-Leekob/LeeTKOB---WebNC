@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LeeTKOB — Chấm bài & Rà soát ràng buộc C++</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-brand">
+        <span class="logo-dot"></span>
+        <strong>LeeTKOB</strong>
+        <span class="muted">CSC13114</span>
+      </div>
+      <div class="topbar-auth">
+        <span id="userBadge" class="badge hidden"></span>
+        <button id="logoutBtn" class="btn btn-secondary hidden" type="button">
+          Đăng xuất
+        </button>
+      </div>
+    </header>
+
+    <main class="container">
+      <div id="alertBox" class="alert hidden" role="alert"></div>
+
+      <!-- Login Section -->
+      <section id="loginSection" class="card login-card">
+        <h1>Đăng nhập LeeTKOB</h1>
+        <p class="muted">
+          Nhập Bearer token được cấp (xem <code>ACCESS.md</code>). Hệ thống tự
+          động nhận diện vai trò TA / Admin / Student.
+        </p>
+        <form id="loginForm" class="stack">
+          <label>
+            Bearer Token
+            <input
+              id="tokenInput"
+              type="password"
+              placeholder="Ví dụ: ta-class-1 hoặc student-token"
+              required
+            />
+          </label>
+          <label>
+            Class ID
+            <input id="classIdInput" type="text" value="class-1" required />
+          </label>
+          <button class="btn btn-primary" type="submit">Đăng nhập</button>
+        </form>
+      </section>
+
+      <!-- Workspace Section -->
+      <section id="workspaceSection" class="hidden">
+        <div class="grid-top card">
+          <div>
+            <h2>Danh sách Lab (<span id="activeClassLabel">class-1</span>)</h2>
+            <div class="inline-row">
+              <select id="labSelect"></select>
+              <button
+                id="refreshLabsBtn"
+                class="btn btn-secondary"
+                type="button"
+              >
+                Làm mới
+              </button>
+            </div>
+          </div>
+          <div id="labStatusSummary" class="muted"></div>
+        </div>
+
+        <!-- TA / Admin View -->
+        <div id="taView" class="hidden stack-lg">
+          <section class="card">
+            <h2>1. Tạo Lab mới</h2>
+            <form id="createLabForm" class="stack">
+              <div class="grid-2">
+                <label>
+                  Tên Lab
+                  <input
+                    id="labTitle"
+                    type="text"
+                    placeholder="Lab 01 — Merge Sort"
+                    required
+                  />
+                </label>
+                <label>
+                  Giới hạn chi phí model (USD, tùy chọn)
+                  <input
+                    id="labSpendingCap"
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    placeholder="1.00"
+                  />
+                </label>
+              </div>
+              <label>
+                Đề bài
+                <textarea
+                  id="labStatement"
+                  rows="3"
+                  placeholder="Mô tả bài toán C++..."
+                ></textarea>
+              </label>
+              <label>
+                Test cases (JSON array:
+                <code>[{"input":"...","expectedOutput":"..."}]</code>)
+                <textarea id="labTestCases" rows="4">
+[{"input":"3\n3 1 2\n","expectedOutput":"1 2 3"}]</textarea>
+              </label>
+              <div>
+                <div class="section-head">
+                  <strong>Ràng buộc (Constraints)</strong>
+                  <button
+                    id="addConstraintBtn"
+                    class="btn btn-secondary btn-sm"
+                    type="button"
+                  >
+                    + Thêm ràng buộc
+                  </button>
+                </div>
+                <div id="constraintsContainer" class="stack-sm"></div>
+              </div>
+              <button class="btn btn-primary" type="submit">Tạo Lab</button>
+            </form>
+          </section>
+
+          <section class="card">
+            <div class="section-head">
+              <h2>2. Review Queue & Publish Gate</h2>
+              <div class="inline-row">
+                <select id="queueStatusFilter">
+                  <option value="all">Tất cả trạng thái</option>
+                  <option value="pending">pending</option>
+                  <option value="reviewed">reviewed</option>
+                </select>
+                <button
+                  id="refreshQueueBtn"
+                  class="btn btn-secondary btn-sm"
+                  type="button"
+                >
+                  Tải queue
+                </button>
+                <button
+                  id="publishLabBtn"
+                  class="btn btn-primary btn-sm"
+                  type="button"
+                >
+                  Publish Marks
+                </button>
+              </div>
+            </div>
+            <div id="publishStatusBox" class="info-banner"></div>
+            <div id="reviewQueueList" class="stack-sm"></div>
+          </section>
+
+          <section class="card">
+            <div class="section-head">
+              <h2>3. Khiếu nại (Appeals)</h2>
+              <button
+                id="refreshAppealsBtn"
+                class="btn btn-secondary btn-sm"
+                type="button"
+              >
+                Tải appeals
+              </button>
+            </div>
+            <div id="taAppealsList" class="stack-sm"></div>
+          </section>
+
+          <section class="card">
+            <h2>4. Điều chỉnh điểm sau Publish (FAQ-12 / FAQ-14)</h2>
+            <p class="muted">
+              Theo FAQ-14, sinh viên không thể mở lại appeal đã bị bác; TA vẫn
+              có thể gỡ khoản trừ hoặc sửa điểm kèm lý do và lưu audit log.
+            </p>
+            <form id="taAdjustForm" class="stack">
+              <div class="grid-2">
+                <label>
+                  Submission ID
+                  <input id="adjSubmissionId" type="text" required />
+                </label>
+                <label>
+                  Review Item ID (tùy chọn — để gỡ khoản trừ)
+                  <input id="adjReviewItemId" type="text" />
+                </label>
+              </div>
+              <div class="grid-2">
+                <label>
+                  Điểm mới (tùy chọn, 0–10)
+                  <input
+                    id="adjNewScore"
+                    type="number"
+                    min="0"
+                    max="10"
+                    step="0.25"
+                  />
+                </label>
+                <label class="checkbox-label">
+                  <input id="adjRemoveDeduction" type="checkbox" checked />
+                  Gỡ khoản trừ của Review Item ID trên
+                </label>
+              </div>
+              <label>
+                Lý do điều chỉnh (bắt buộc)
+                <input
+                  id="adjReason"
+                  type="text"
+                  placeholder="Ví dụ: Xem lại mã nguồn, không vi phạm ràng buộc."
+                  required
+                />
+              </label>
+              <button class="btn btn-primary" type="submit">
+                Áp dụng điều chỉnh
+              </button>
+            </form>
+          </section>
+        </div>
+
+        <!-- Student View -->
+        <div id="studentView" class="hidden stack-lg">
+          <section class="card">
+            <h2 id="studentLabTitle">Chọn một Lab</h2>
+            <p id="studentLabStatement" class="pre-wrap"></p>
+            <div class="disclosure-box">
+              <strong>Thông báo rà soát (FAQ-06):</strong> Bài làm C++ của bạn
+              sẽ được soát bằng luật cứng và mô hình ngôn ngữ (chỉ nhận đề bài,
+              ràng buộc và code đã bỏ comment/tên/MSSV). Mô hình không tự quyết
+              điểm; TA sẽ duyệt trước khi Publish.
+            </div>
+            <h3>Ràng buộc & Mức trừ</h3>
+            <ul id="studentConstraintsList" class="constraint-list"></ul>
+          </section>
+
+          <section class="card">
+            <h2>Nộp bài C++</h2>
+            <form id="submitCodeForm" class="stack">
+              <label>
+                Mã nguồn C++17
+                <textarea
+                  id="sourceCodeInput"
+                  rows="8"
+                  placeholder="#include <iostream>&#10;int main() { return 0; }"
+                  required
+                ></textarea>
+              </label>
+              <button class="btn btn-primary" type="submit">Nộp bài</button>
+            </form>
+          </section>
+
+          <section id="liveStatusCard" class="card hidden">
+            <div class="section-head">
+              <h2>Trạng thái chấm (Real-time)</h2>
+              <span id="liveTransportBadge" class="badge">SSE</span>
+            </div>
+            <div id="liveStatusBody"></div>
+          </section>
+
+          <section class="card">
+            <div class="section-head">
+              <h2>Bài nộp của tôi</h2>
+              <button
+                id="refreshSubmissionsBtn"
+                class="btn btn-secondary btn-sm"
+                type="button"
+              >
+                Làm mới
+              </button>
+            </div>
+            <div id="studentSubmissionsList" class="stack-sm"></div>
+          </section>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>LeeTKOB — CSC13114</span>
+      <span id="versionFooter">Version: loading...</span>
+    </footer>
+
+    <script src="/app.js"></script>
+  </body>
+</html>
