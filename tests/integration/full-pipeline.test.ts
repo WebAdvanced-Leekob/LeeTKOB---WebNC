@@ -167,6 +167,12 @@ describe('Full Pipeline — Criterion 1 Scenario', () => {
         compileOutput: expect.any(String),
         passedTests: expect.any(Number),
         totalTests: 2,
+        // FAQ-02: overall judge verdict; per-test verdicts come from the real
+        // sandbox only (the Docker-less mock above reports none).
+        judgeVerdict: expect.stringMatching(/^(AC|WA|TLE|MLE|RE)$/),
+        testResults: sandboxRunner.isDockerAvailable()
+          ? expect.any(Array)
+          : undefined,
       });
     }
 

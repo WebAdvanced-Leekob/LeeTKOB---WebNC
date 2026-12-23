@@ -10,6 +10,7 @@ import type {
   SandboxExecutionResult,
   SandboxLimits,
   TestCase,
+  TestRunResult,
 } from '../types/index.js';
 
 export interface RunSandboxCodeOptions {
@@ -464,6 +465,7 @@ async function executeInDockerSandbox(
     let maxCpuTimeMs = 0;
     let lastStdout = '';
     let lastStderr = '';
+    const testResults: TestRunResult[] = [];
 
     for (const testCase of testCases) {
       const runResult = await runSingleTestInContainer(
@@ -478,14 +480,27 @@ async function executeInDockerSandbox(
 
       if (runResult.status !== 'ACCEPTED') {
         overallStatus = runResult.status;
+        testResults.push({
+          status: runResult.status,
+          cpuTimeMs: runResult.executionTimeMs,
+        });
         break;
       }
 
-      if (compareTokens(runResult.stdout, testCase.expectedOutput)) {
+      const passed = compareTokens(runResult.stdout, testCase.expectedOutput);
+      testResults.push({
+        status: passed ? 'ACCEPTED' : 'WRONG_ANSWER',
+        cpuTimeMs: runResult.executionTimeMs,
+      });
+      if (passed) {
         passedTests++;
       } else if (overallStatus === 'ACCEPTED') {
         overallStatus = 'WRONG_ANSWER';
       }
+    }
+    // FAQ-02: every test gets a verdict; tests after a run-ending failure were not run.
+    while (testResults.length < totalTests) {
+      testResults.push({ status: 'SKIPPED', cpuTimeMs: 0 });
     }
 
     return {
@@ -498,6 +513,7 @@ async function executeInDockerSandbox(
       memoryKb: limits.memoryLimitMb * 1024,
       stdout: lastStdout,
       stderr: lastStderr,
+      testResults,
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

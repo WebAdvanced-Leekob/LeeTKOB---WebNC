@@ -145,20 +145,38 @@
     }
   }
 
+  // FAQ-02: the overall judge verdict and each test's verdict, never test data.
+  function judgeSummaryHtml(r) {
+    if (r.totalTests === undefined) return '';
+    const verdict = r.judgeVerdict
+      ? `<span class="badge badge-judge-${escapeHtml(r.judgeVerdict)}">${escapeHtml(r.judgeVerdict)}</span>`
+      : '';
+    const chips = (r.testResults || [])
+      .map((t) => {
+        const skipped = t.judgeVerdict === 'SKIPPED';
+        const title = skipped
+          ? 'không chạy: đã dừng ở test trước'
+          : t.judgeVerdict;
+        return `<span class="test-chip test-chip-${escapeHtml(t.judgeVerdict)}" title="Test ${escapeHtml(t.test)}: ${escapeHtml(title)}">#${escapeHtml(t.test)} ${skipped ? '—' : escapeHtml(t.judgeVerdict)}</span>`;
+      })
+      .join('');
+    return `
+      <div class="inline-row">${verdict}<span class="muted">${escapeHtml(r.passedTests)}/${escapeHtml(r.totalTests)} test đúng</span></div>
+      ${chips ? `<div class="inline-row">${chips}</div>` : ''}
+      ${r.judgeVerdict === 'CE' && r.compileOutput ? `<pre class="compile-output">${escapeHtml(r.compileOutput)}</pre>` : ''}
+    `;
+  }
+
   function renderLiveSnapshot(snap, transportLabel) {
     $('liveStatusCard').classList.remove('hidden');
     $('liveTransportBadge').textContent = transportLabel;
     const body = $('liveStatusBody');
-    const tests =
-      snap.totalTests !== undefined
-        ? `${snap.passedTests}/${snap.totalTests} tests passed (compile: ${snap.compileSuccess ? 'OK' : 'FAIL'})`
-        : 'Đang chờ sandbox xử lý...';
     body.innerHTML = `
       <div class="inline-row">
-        <span>Submission: <code>${snap.submissionId}</code></span>
-        <span class="badge badge-${snap.status}">${snap.status}</span>
+        <span>Submission: <code>${escapeHtml(snap.submissionId)}</code></span>
+        <span class="badge badge-${escapeHtml(snap.status)}">${escapeHtml(snap.status)}</span>
       </div>
-      <p class="muted">${tests}</p>
+      ${snap.totalTests !== undefined ? judgeSummaryHtml(snap) : '<p class="muted">Đang chờ sandbox xử lý...</p>'}
     `;
   }
 
@@ -244,10 +262,6 @@
     for (const sub of items) {
       const card = document.createElement('div');
       card.className = 'item-card stack-sm';
-      const testInfo =
-        sub.totalTests !== undefined
-          ? `${sub.passedTests}/${sub.totalTests} tests (${sub.compileSuccess ? 'Biên dịch OK' : 'Lỗi biên dịch'})`
-          : 'Đang chờ chấm';
 
       let publishedHtml =
         '<p class="muted">Kết quả soát ràng buộc sẽ hiển thị sau khi TA Publish (FAQ-08).</p>';
@@ -301,10 +315,10 @@
 
       card.innerHTML = `
         <div class="inline-row">
-          <code>${sub.submissionId}</code>
-          <span class="badge badge-${sub.status}">${sub.status}</span>
-          <span class="muted">${testInfo}</span>
+          <code>${escapeHtml(sub.submissionId)}</code>
+          <span class="badge badge-${escapeHtml(sub.status)}">${escapeHtml(sub.status)}</span>
         </div>
+        ${sub.totalTests !== undefined ? judgeSummaryHtml(sub) : '<p class="muted">Đang chờ chấm</p>'}
         ${publishedHtml}
       `;
 

@@ -35,6 +35,15 @@ export type ExecutionStatus =
   | 'RUNTIME_ERROR'
   | 'SECURITY_VIOLATION';
 
+/** SKIPPED: not run because an earlier test ended the run (TLE, MLE, RE…). */
+export type TestRunStatus = ExecutionStatus | 'SKIPPED';
+
+/** Outcome of one test, in the lab's test order. Never holds input or output. */
+export interface TestRunResult {
+  status: TestRunStatus;
+  cpuTimeMs: number;
+}
+
 export interface SandboxExecutionResult {
   compileSuccess: boolean;
   compileOutput: string;
@@ -45,4 +54,6 @@ export interface SandboxExecutionResult {
   memoryKb: number;
   stdout: string;
   stderr: string;
+  /** Per-test outcomes (FAQ-02); absent when no test ran (compile error, no tests). */
+  testResults?: TestRunResult[];
 }

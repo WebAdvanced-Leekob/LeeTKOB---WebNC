@@ -12,6 +12,7 @@ import { defaultObsStore } from '../observability/obs-store.js';
 import { defaultSubmissionQueue } from '../queue/submission-queue.js';
 import { defaultDataStore } from '../store/data-store.js';
 import type { SubmissionJob } from '../types/sandbox.types.js';
+import { studentJudgeView } from '../utils/student-judge-view.js';
 
 export const submissionsRouter = Router();
 
@@ -180,18 +181,11 @@ submissionsRouter.get(
     const publishedSummary =
       defaultDataStore.getPublishedMarkSummary(submissionId);
 
-    // Allowlist student-visible fields; preserve exact pre-publish schema (FAQ-08).
+    // Allowlist student-visible fields: judge feedback only (FAQ-02), no review data (FAQ-08).
     res.status(200).json({
       submissionId,
       status,
-      ...(result
-        ? {
-            compileSuccess: result.compileSuccess,
-            compileOutput: result.compileOutput,
-            passedTests: result.passedTests,
-            totalTests: result.totalTests,
-          }
-        : {}),
+      ...(result ? studentJudgeView(result) : {}),
       ...(publishedSummary ? publishedSummary : {}),
     });
   }
@@ -237,14 +231,7 @@ submissionsRouter.get(
         labId: sub.labId,
         studentAnonymousId: sub.studentAnonymousId,
         status: sub.status,
-        ...(sub.result
-          ? {
-              compileSuccess: sub.result.compileSuccess,
-              compileOutput: sub.result.compileOutput,
-              passedTests: sub.result.passedTests,
-              totalTests: sub.result.totalTests,
-            }
-          : {}),
+        ...(sub.result ? studentJudgeView(sub.result) : {}),
         ...(publishedSummary ? publishedSummary : { published: false }),
       };
     });
@@ -311,14 +298,7 @@ submissionsRouter.get(
       return {
         submissionId,
         status,
-        ...(result
-          ? {
-              compileSuccess: result.compileSuccess,
-              compileOutput: result.compileOutput,
-              passedTests: result.passedTests,
-              totalTests: result.totalTests,
-            }
-          : {}),
+        ...(result ? studentJudgeView(result) : {}),
         ...(publishedSummary ? publishedSummary : {}),
       };
     };
