@@ -68,19 +68,18 @@ jobs:
 
       - name: Guard against missing secrets on fork PRs
         env:
-          DEPLOY_API_KEY: ${{ secrets.DEPLOY_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          if [ -z "$DEPLOY_API_KEY" ]; then
-            echo "::error::DEPLOY_API_KEY secret is unavailable (e.g., pull request from a fork). Real-model eval cannot run without secrets; blocking merge until a maintainer runs eval on an internal branch."
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::error::GEMINI_API_KEY secret is unavailable (e.g., pull request from a fork). Real-model eval cannot run without secrets; blocking merge until a maintainer runs eval on an internal branch."
             exit 1
           fi
 
       - name: Run checker on published dev-set (real model)
         env:
-          MODEL_PROVIDER: deploy
-          DEPLOY_API_KEY: ${{ secrets.DEPLOY_API_KEY }}
-          DEPLOY_API_URL: https://api-cdn.deploy.com/api/v1/chat/completions
-          MODEL_NAME: deepseek-ai/deepseek-v4.1-flash-1017
+          MODEL_PROVIDER: gemini
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MODEL_NAME: gemini-3.5-flash-lite
           MODEL_OFF: '0'
         run: |
           npm run checker -- --dataset dev-set --out /tmp/dev-predictions.jsonl
@@ -88,10 +87,9 @@ jobs:
 
       - name: Run checker on custom-cases (real model)
         env:
-          MODEL_PROVIDER: deploy
-          DEPLOY_API_KEY: ${{ secrets.DEPLOY_API_KEY }}
-          DEPLOY_API_URL: https://api-cdn.deploy.com/api/v1/chat/completions
-          MODEL_NAME: deepseek-ai/deepseek-v4.1-flash-1017
+          MODEL_PROVIDER: gemini
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MODEL_NAME: gemini-3.5-flash-lite
           MODEL_OFF: '0'
         run: |
           npm run checker -- --dataset custom-cases --out /tmp/custom-predictions.jsonl

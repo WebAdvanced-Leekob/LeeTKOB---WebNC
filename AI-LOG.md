@@ -421,3 +421,139 @@ Changed:
 - Fixed `custom-cases/s11` (`std::priority_queue` disguised heap sort) failing `eval-gate` (`recall 87.5% < 90%`) on the PR by clarifying container/disguised-algorithm violation rules in `src/checker/prompt-sanitizer.ts` (`d324f0b`), bringing `custom-cases` to 100.0% recall and 0 wrongful deductions.
 Rejected: Rewriting or rebasing git history after the fact to split commits; modifying `labels.jsonl` or `eval.mjs` to make `s11` pass; skipping fork-PR secret checks with `continue-on-error` or `pull_request_target`.
 By hand: Added `DEPLOY_API_KEY` to `.env` and GitHub Repository Secrets, enabled `Eval Gate (Dev Set & Custom Cases)` in GitHub Rulesets, opened the PR to observe the red blocked check, and verified the 3 repeated dev-set runs (recall `94.6%–97.3%`, unsure `1.0%–2.9%`, 0 wrongful deductions, 7 unique pairs changed verdict across 3 runs).
+
+
+## 2026-12-22 — PA#5: version endpoint, publish/appeals/SSE UI, observability (/ops), deployment fixes, 80-student load test, and PR #14 post-mortem
+Tool: Antigravity (Gemini Helium / Gemini Hydrogen).
+Asked for: Complete PA#5 build and operations tasks end-to-end (ignoring `ACCESS.md`, FAQ alignment, `GET /version` + footer, real-time submission status UI, publish/appeals/FAQ-14 workflow, structured logs/traces/metrics/SLO/alerts, Docker deployment fixes, containerized 80-submission load test, verified incident post-mortem, `PA5.md`, `AI-LOG.md`, and `SELF_ASSESSMENT_REPORT.md`), auto-committing each subtask separately.
+Kept:
+- Existing PA#2–PA#4 contracts (`docs/contract/review-queue.md`), `DataStore` atomic JSON persistence, `seedAccounts()` 5-account production contract, and `docs/FAQ.md` rules (`FAQ-02`, `FAQ-04`, `FAQ-06`, `FAQ-08`, `FAQ-11`, `FAQ-12`, `FAQ-13`, `FAQ-14`).
+- Production model configuration: `deepseek-ai/deepseek-v4.1-flash-1017` via `api-cdn.deploy.com` (actual per-lab cost after live 80-submission run: `<RECORD_MEASURED_COST_FROM_/ops_AFTER_LIVE_RUN>`).
+Changed:
+- **Pre-publish leak & SSE hang caught by Vitest (`756c004`):** Initially added `labId` and `published: false` to pre-publish `GET /api/v1/submissions/:submissionId`, which broke `tests/routes/submissions.test.ts` and `tests/integration/full-pipeline.test.ts`. Reverted to the exact original pre-publish allowlist while keeping post-publish fields strictly gated on `lab.status === 'published'`. Also caught `/stream` hanging for 20s when the queue still reported `'queued'` after `completeSubmission` updated the store directly; fixed SSE/GET status resolution to prefer terminal store statuses (`completed`/`failed`).
+- **Breaking `evaluateSubmissionWithEngine` test spy caught by Vitest (`a4cb64a`):** Passing `traceId` as an explicit property into `evaluateSubmissionWithEngine` broke 2 existing spy assertions in `tests/queue/judge-worker.test.ts`. Refactored trace propagation to Node's built-in `AsyncLocalStorage` (`runWithTraceId` / `getActiveTraceId`) in `src/observability/obs-store.ts` so the engine contract stayed untouched without modifying existing tests.
+- **ESLint browser globals for static UI (`3482bc4`, `dc19d41`):** Added `files: ['public/**/*.js']` globals in `eslint.config.js` so `public/app.js` and `public/ops.js` pass `npm run lint` with zero new dependencies.
+- **Docker deployment bugs caught while auditing Phase 4 (`cb268df`):** `Dockerfile` was missing `COPY --chown=node:node public ./public` (which would have caused `/` and `/ops` to 404 in production) and `APP_COMMIT_HASH` build arg/env (which would have caused `/version` to return `dev`); `docker-compose.yml` was also missing `OBS_STORE_PATH` and `CALL_LOG_PATH` on `leetkob-api`.
+- **80-student load test provisioning (`bb9a625`, `6c7d5a5`):** Added idempotent `POST /api/v1/classes/:classId/students` instead of mutating `seedAccounts()` (which would have broken `tests/store/seed-accounts.test.ts` expecting exactly 5 seeded accounts).
+Rejected:
+- Editing `tests/routes/submissions.test.ts`, `tests/integration/full-pipeline.test.ts`, `tests/queue/judge-worker.test.ts`, or `tests/store/seed-accounts.test.ts` to accommodate new behavior; instead fixed production code to preserve existing contracts.
+- Using native `EventSource` in `public/app.js` (cannot send `Authorization: Bearer ...` headers); used `fetch()` `ReadableStream` SSE with automatic 1.5s polling fallback.
+- Allowing students to reopen rejected appeals (contradicts `docs/FAQ.md#faq-14`); enforced `409 appeal-already-exists` for students while providing TA-only post-publish adjustment (`adjust`) with mandatory reason and audit history per `FAQ-12` & `FAQ-14`.
+- Fabricating live load-test metrics, dashboard screenshots, or production HTTPS URLs before running against the live host.
+By hand: Specified auto-commit-per-task workflow, confirmed `.git` repository integration, approved `phase2-plan.md`, and directed Phases 3–7 sequentially; team handles live HTTPS deployment, `.env` secrets, running the `load/` container against production, recording the ≤ 10 min walkthrough video after tagging `pa5`, filling measured cost/load results, and packaging the final `.zip` including `.git` and gitignored `ACCESS.md`.
+
+
+## 2026-12-22 — PA#5 rubric audit, manual.md checklist, observability/UI/worker/load-test hardening
+Tool: Antigravity (Gemini Helium)
+Asked for: Audit the repository against `PA#5 rubric — Final build and operations.md`, create `manual.md` listing every task an AI agent cannot do automatically, and fix/upgrade all remaining code and documentation gaps.
+Kept: Existing PA#2–PA#4 API contracts (`docs/contract/review-queue.md`), `seedAccounts()`, `docs/FAQ.md` alignment, post-mortem timeline verified against `git show` (`79f2436`–`d49047d`), and existing test assertions.
+Changed:
+- In `src/observability/obs-store.ts`: made `recordJudgeCompleted()` emit a matching structured `warn` log whenever a real judge completion breaches `SLO_JUDGE_LATENCY_MS` (previously only `recordAlert()` wrote a matching log, so natural SLO breaches had alerts without log correlation); expanded `redactSecrets()` to also redact `AQ.*` keys and runtime secret env values (`DEPLOY_API_KEY`, `GEMINI_API_KEY`, `MODEL_API_KEY`, `OBS_READONLY_TOKEN`); blocked `studentAnonymousId`, `email`, `source_code`, `deploy_api_key`, and `gemini_api_key` metadata keys.
+- In `src/routes/observability.ts`: removed the hardcoded `'ops-readonly-token'` fallback when `NODE_ENV=production` (requiring `OBS_READONLY_TOKEN` explicitly) and used `getSloJudgeLatencyMs()` instead of hardcoded `60000` in `test-fire`.
+- In `src/worker.ts`: changed the poll timer to drain queued jobs continuously in a `while` loop instead of sleeping 500ms between every submission (saving up to ~40s across an 80-submission burst).
+- In `public/app.js` and `public/ops.js`: added `escapeHtml()` to prevent C++ angle brackets (`<iostream>`, `<algorithm>`, `<int>`) from disappearing when rendered in evidence/constraint/log HTML and to prevent XSS; added automatic fallback to polling if an SSE stream closes before reaching a terminal status; added a TA shortcut button on rejected appeals to prefill the FAQ-14 post-publish adjustment form.
+- In `load/load-test.mjs` and `load/RESULT.md`: bounded status-polling concurrency (`POLL_CONCURRENCY=8`, `POLL_INTERVAL_MS=2500`) to avoid hammering `JsonFileStore` file locks with 80 simultaneous `GET` requests while keeping `POST` submissions unthrottled within `<= 10s`; removed `--network host` from the documented Docker command in `load/RESULT.md`.
+- In `tests/phase3-observability.test.ts`: added tests for `AQ.` / env-var secret redaction, `studentAnonymousId` stripping, and SLO-breach warning log parity.
+- In `PA5.md` and `README.md`: added `/version` JSON example, walkthrough `curl` error-contract checks (`409`/`403`), and updated `README.md` repository URL (`WebAdvanced-Leekob`) and PA#5 pointer.
+- Created `manual.md` listing every manual step (working tree cleanup, HTTPS deployment & `.env`, `ACCESS.md` placeholders, `pa5` tag & push, ≤ 10 min walkthrough video, live load test + `/ops` screenshot, live alert firing, measured cost update in `AI-LOG.md`, uptime check follow-up, and final `.zip` packaging including `.git` and `ACCESS.md`).
+Rejected:
+- Disabling or weakening existing tests, modifying `ACCESS.md` or committing secrets, faking live deployment URLs/load-test outputs/screenshots/actual costs before running on the live HTTPS host, and using `--network host` in the load test container command.
+- Relying on a hardcoded read-only observability token fallback in production or retrying `5xx` responses in the load test script (which would mask server failures graded by Criterion 4).
+By hand: User requested the PA#5 rubric gap audit, `manual.md` guide, and automated fixes; user will handle live HTTPS deployment, production `.env`, `ACCESS.md`, `pa5` tag/push, walkthrough recording, containerized live load test + screenshot, measured cost update, uptime check, and Classroom ZIP submission.
+
+
+## 2026-12-22 — diagnose GH013 branch protection rejection and document PR workflow
+Tool: Antigravity (Gemini Helium)
+Asked for: Diagnose why `git push origin main` failed with `GH013` after committing `1ab68a6` and guide the safe way to publish the 27 PA#5 commits.
+Kept: GitHub branch protection ruleset enforcing Pull Requests and 2 required status checks (`Quality Gate` and `Eval Gate`); all 27 local commits including `1ab68a6`.
+Changed: Documented a branch-and-PR workflow (`feat/pa5-final-build` → PR → Merge commit) and flagged the 5 unintended template/rubric files plus the `PA4.md => PA4-template.md` rename bundled into `1ab68a6` so the user can restore `PA4.md` cleanly on the PR branch before merging.
+Rejected: Bypassing GitHub rulesets, force-pushing to `main`, or rewriting published commit history.
+By hand: User ran `git commit` (`1ab68a6`) and `git push origin main`, hitting `GH013`, and will create the PR branch, review/merge the PR after both CI checks pass, and sync local `main`.
+
+
+## 2026-12-22 — diagnose Deploy API HTTP 405 organization paused error in CI eval-gate
+Tool: Antigravity (Gemini Helium)
+Asked for: Confirm whether the CI `eval-gate` failure (`recall 40.5%`, `unsure 46.1%`, HTTP 405 `Your Organization is currently paused`) is caused by an API key failure.
+Kept: Guardrail fail-safe behavior verified in production logs — every rejected LLM call cleanly fell back to `unsure` with `0 wrongful deductions` while hard rules still caught `15/37` violations.
+Changed: Appended this diagnostic entry only; no CI workflow (`.github/workflows/ci.yml`) or source files were modified (Ask First per `AGENTS.md`).
+Rejected: Guessing code bugs or weakening `eval-gate` thresholds; traced the failure directly to the provider response body (`status_code: 405`, organization paused/balance issue on Deploy API).
+By hand: User ran GitHub Actions `eval-gate`, pasted the log output, and will either reactivate the Deploy organization / rotate `DEPLOY_API_KEY` or authorize switching `.github/workflows/ci.yml` to Gemini (`GEMINI_API_KEY`) or another OpenAI-compatible provider.
+
+
+## 2026-12-22 — configure new DEPLOY_API_KEY in local gitignored .env and outline GitHub secret update
+Tool: Antigravity (Gemini Helium)
+Asked for: Write the newly provided Deploy API key ([REDACTED]) into local `.env` and list the required GitHub Actions steps to re-run `eval-gate`.
+Kept: `.gitignore` protection excluding `.env` from version control and `.env.example` template free of real secrets.
+Changed: Created local gitignored `.env` copied from `.env.example` with `DEPLOY_API_KEY` set to `[REDACTED]`; did not echo or commit the secret in any tracked file or log.
+Rejected: Hardcoding the API key into source code, `.env.example`, `.github/workflows/ci.yml`, or `AI-LOG.md`, and committing `.env`.
+By hand: User supplied the new key (note: since it was pasted in chat, rotate after grading if sensitive) and will update `DEPLOY_API_KEY` in GitHub Repository Secrets, re-run the failed `Eval Gate` job, and update the production host `.env`.
+
+
+## 2026-12-22 — audit AI-LOG.md and git history for leaked API keys
+Tool: Antigravity (Gemini Helium)
+Asked for: Remove all API keys present in `AI-LOG.md`.
+Kept: Existing `[REDACTED]` markers at lines 326, 485, and 487 and all historical audit entries.
+Changed: Scanned `AI-LOG.md` (and `AI-LOG-template.md`) for `AIza*`, `AQ.*`, `sk-*`, base64 `==` keys, and high-entropy tokens; confirmed zero raw API keys remain in the current file (so no key removal edits were needed). Also checked `git log -p -- AI-LOG.md` without printing secrets and flagged that an older commit (`9ec9a97`, later redacted in `ebc0c67`) still holds a key-like value in Git history, while confirming the newly configured key is absent from Git history.
+Rejected: Rewriting Git history (`git filter-repo` / force-push) without explicit user approval or printing any secret string in tool output or logs.
+By hand: User requested the key audit; user should revoke/rotate the old key from commit `9ec9a97` at its provider if it has not already been invalidated.
+
+
+## 2026-12-22 — stabilize Deploy API determinism and verbatim evidence prompt for CI eval-gate flakiness
+Tool: Antigravity (Gemini Helium)
+Asked for: Diagnose and fix the `eval-gate` failure on `custom-cases` where `sort-merge/s11` (`C2`) returned `unsure` (`recall 87.5% < 90.0%`).
+Kept: All `custom-cases/` files, `labels.jsonl`, `dev-set/`, `eval.mjs`, strict evidence verification guardrails (`src/checker/guardrails.ts`), and all existing tests untouched.
+Changed:
+- In `src/checker/llm-client.ts`: set `temperature: 0` in `callDeployApi()` request payload (previously omitted, defaulting to server-side non-deterministic sampling) to eliminate flaky `violation -> unsure` flips across CI runs.
+- In `src/checker/prompt-sanitizer.ts`: clarified rule 2 (function names alone do not establish compliance when the body delegates to another algorithm/container) and rule 3 (copy exact verbatim line after `"| "` without the line-number prefix, preserving spacing and `>>` brackets so strict evidence checks pass).
+Rejected: Editing `custom-cases/labels.jsonl`, `s11.cpp`, or `eval.mjs`, or loosening `verifyEvidenceLines` in `guardrails.ts`.
+By hand: User confirmed the new `DEPLOY_API_KEY` passed `dev-set` and shared the `custom-cases` `eval-gate` failure log; user will commit, push, and verify the re-run in GitHub Actions.
+
+
+## 2026-12-22 — diagnose DeepSeek JSON-mode token collapse on s11.cpp, add system message + max_tokens cap
+Tool: Antigravity (Gemini Helium)
+Asked for: Investigate why `custom-cases` `eval-gate` still failed on `sort-merge/s11` (`C2`) even after setting `temperature: 0`.
+Kept: Strict `guardrails.ts` evidence verification, `custom-cases/`, `labels.jsonl`, `dev-set/`, `eval.mjs`, and `response_format: { type: 'json_object' }`.
+Changed:
+- Probed the live Deploy API response on `sort-merge/s11.cpp` and discovered the actual root cause: the model correctly classified `s11.cpp` as `violation`, but without a `system` message in `json_object` mode it suffered a token-collapse loop immediately after `pq(a.begin(), a.end());`, injecting `},{"},"]}]}{"... "100",null]}` into `evidence[1].text` (triggering `evidence_mismatch` -> `unsure`).
+- Verified 3/3 passes at `temperature: 0` and 3/3 at `temperature: 0.2` (6/6 total) when adding a concise `system` message + `max_tokens: 1024` (vs 1/3 with user-only preamble and 0/2 without `system`).
+- Updated `src/checker/llm-client.ts` (`callDeployApi`) to send the `system` message at `messages[0]`, `temperature: 0`, and `max_tokens: 1024` (preventing runaway token loops from draining balance).
+- Updated `tests/checker/llm-client.test.ts` (line 355) to assert the stricter new request body (`messages[0].role === 'system'`, `messages[1]` user prompt, `temperature: 0`, `max_tokens: 1024`).
+- Note: When attempting to verify all 11 `custom-cases` solutions live afterward, the Deploy API returned HTTP 405 (`Your Organization is currently paused`) again, so full end-to-end verification was cancelled immediately and awaits a funded/active API key.
+Rejected: Removing strict evidence validation in `guardrails.ts`, editing `custom-cases/labels.jsonl`, or guessing causes without inspecting raw model output.
+By hand: User reported the repeated CI failure on `s11` and will reactivate Deploy billing or switch to an active provider key (e.g., Gemini) that remains funded through the marking window (2026-12-30).
+
+
+## 2026-12-22 — pre-push readiness check for branch pa5
+Tool: Antigravity (Gemini Helium)
+Asked for: Confirm whether the current changes are ready to push without rotating the API key.
+Kept: All 3 verified modified files (`src/checker/llm-client.ts`, `tests/checker/llm-client.test.ts`, `AI-LOG.md`) passing local format, lint, typecheck, and 71/71 checker tests.
+Changed: Confirmed `git status` shows only those 3 modified files on branch `pa5`; advised that pushing is safe, while noting CI `eval-gate` will only pass if the Deploy API organization is active (not paused with HTTP 405).
+Rejected: Modifying the API key or `.github/workflows/ci.yml` against the user's explicit instruction.
+By hand: User chose to keep the existing API key and will commit, push branch `pa5`, and monitor the GitHub Actions run.
+
+
+## 2026-12-22 — confirm repeated Deploy API HTTP 405 paused organization error in CI dev-set eval-gate
+Tool: Antigravity (Gemini Helium)
+Asked for: Explain the repeated CI `eval-gate` failure on `dev-set` showing HTTP 405 `Your Organization is currently paused`.
+Kept: All source files and `.github/workflows/ci.yml` unchanged.
+Changed: Appended this diagnostic entry confirming the error is solely provider account suspension/balance exhaustion (`status_code: 405` on Deploy API) and cannot be resolved with code edits.
+Rejected: Retrying code tweaks against a paused API account or weakening `eval-gate`.
+By hand: User will either reactivate/fund the Deploy organization, replace `DEPLOY_API_KEY` in GitHub Secrets with an active org key, or authorize switching `.github/workflows/ci.yml` to another provider (e.g., Gemini).
+
+
+## 2026-12-22 — switch CI eval-gate workflow from Deploy API to Google Gemini
+Tool: Antigravity (Gemini Helium)
+Asked for: Update `.github/workflows/ci.yml` (`eval-gate` job) to use `MODEL_PROVIDER: gemini`, `GEMINI_API_KEY`, and `MODEL_NAME: gemini-3.5-flash-lite` after explicit user confirmation.
+Kept: Strict missing-secret fork-PR guard (exiting non-zero if `GEMINI_API_KEY` is unavailable) and unchanged `dev-set` / `custom-cases` eval commands and thresholds.
+Changed: Replaced `DEPLOY_API_KEY` / `DEPLOY_API_URL` / `deepseek-ai/deepseek-v4.1-flash-1017` in `.github/workflows/ci.yml` with `GEMINI_API_KEY` / `gemini` / `gemini-3.5-flash-lite`.
+Rejected: Weakening the fork-PR secret guard or storing any secret value in the workflow file or logs.
+By hand: User explicitly approved editing `.github/workflows/ci.yml` and will add `GEMINI_API_KEY` to GitHub Repository Secrets before pushing/re-running CI.
+
+
+## 2026-12-22 — clarify constraint independence and in-place string compliance in prompt-sanitizer
+Tool: Antigravity (Gemini Hydrogen)
+Asked for: Diagnose and fix the 2 wrongful deductions on `reverse-words/s02` and `reverse-words/s04` (`C2`) reported by `eval-gate` under `gemini-3.5-flash-lite`.
+Kept: All `dev-set/` and `custom-cases/` files, `labels.jsonl`, `eval.mjs`, and `guardrails.ts` strict evidence validation.
+Changed: Updated `src/checker/prompt-sanitizer.ts` (`buildSanitizedPrompt`) to state that each constraint is evaluated strictly independently (violating a ban-list rule such as `std::reverse` never implies violating an in-place rule), that reading word-by-word into a single `std::string` and modifying it in-place complies with in-place/no-extra-buffer rules, and to prefer `unsure` over a false `violation` when uncertain. Verified live against `gemini-3.5-flash-lite`: `reverse-words/s02 C2 -> pass`, `reverse-words/s04 C2 -> pass`, `custom-cases/s11 C2 -> violation`, and `tests/checker/` (71/71 passed).
+Rejected: Modifying `dev-set/labels.jsonl` or weakening `eval.mjs` wrongful-deduction checks.
+By hand: User shared the CI `dev-set` output and will commit and push `src/checker/prompt-sanitizer.ts` and `AI-LOG.md` to re-run `Eval Gate`.

@@ -354,7 +354,10 @@ describe('LLM Client & Call Logger (Criterion 4 — 20 points)', () => {
 
       const parsedBody = JSON.parse(String(capturedInit?.body));
       expect(parsedBody.model).toBe('deepseek-ai/deepseek-v4.1-flash-1017');
-      expect(parsedBody.messages[0]).toEqual({
+      expect(parsedBody.temperature).toBe(0);
+      expect(parsedBody.max_tokens).toBe(1024);
+      expect(parsedBody.messages[0].role).toBe('system');
+      expect(parsedBody.messages[1]).toEqual({
         role: 'user',
         content: 'Test prompt',
       });

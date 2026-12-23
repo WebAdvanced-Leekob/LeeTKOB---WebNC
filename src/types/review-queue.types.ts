@@ -83,3 +83,62 @@ export interface PublishStatus {
   unreviewedCount: number;
   reasons?: string[];
 }
+
+export type AppealStatus = 'pending' | 'accepted' | 'rejected';
+
+export interface DeductionItem {
+  reviewItemId: string;
+  constraintId: string;
+  constraintDescription: string;
+  deduction: number;
+  evidence: CodeEvidence[];
+  reason: string | null;
+  removed: boolean;
+}
+
+export interface AppealDecisionRecord {
+  status: 'accepted' | 'rejected';
+  decidedBy: string;
+  decidedAt: string;
+  reason: string;
+}
+
+export interface Appeal {
+  id: string;
+  labId: string;
+  submissionId: string;
+  studentAnonymousId: string;
+  reviewItemId: string;
+  constraintId: string;
+  studentReason: string;
+  status: AppealStatus;
+  createdAt: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionReason: string | null;
+  history: AppealDecisionRecord[];
+}
+
+export interface ScoreAdjustment {
+  id: string;
+  labId: string;
+  submissionId: string;
+  reviewItemId?: string;
+  action: 'appeal_accepted' | 'ta_override_after_publish';
+  oldScore: number;
+  newScore: number;
+  reason: string;
+  decidedBy: string;
+  decidedAt: string;
+}
+
+export interface PublishedMarkSummary {
+  published: true;
+  publishedAt: string | null;
+  score: number;
+  baseScore: number;
+  isAccepted: boolean;
+  deductions: DeductionItem[];
+  appeals: Appeal[];
+  scoreAdjustments: ScoreAdjustment[];
+}
