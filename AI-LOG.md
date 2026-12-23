@@ -831,3 +831,68 @@ Kept:
 Changed: Nothing after review.
 Rejected: Committing the uncommitted `public/app.js` change (manual evidence lines for seeded fixture items whose source was never stored) without the user's say: it was not made in this session and it would go into the tagged build. Prettier and ESLint pass on it. Committing `smoke-test/` (local test material, not part of the product).
 By hand: The team ran the smoke test and the load test, wrote `load/RESULT.md` with the VPS resource samples, and decides whether the `public/app.js` change goes into `pa5`.
+
+## 2026-12-23 — check manual.md against the deployed `pa5`
+Tool: Claude Code
+Asked for: Go through `manual.md` and list what is still needed to finish PA5 now that `pa5` is deployed.
+Kept:
+- Verified first:
+  - Tag `pa5` = `0561810` (merge of PR #21) on GitHub, and the live `/version` returns the same commit.
+  - The working tree is clean and the GitHub repo is public.
+  - `load/RESULT.md` and `AI-LOG.md` line 431 have no placeholders left.
+  - Still open: the video link in `PA5.md`, the uptime follow-up (Open) in the post-mortem, and `SELF_ASSESSMENT_REPORT.md` (still 66, written before the deploy).
+- Filled the post-mortem's last `<PUBLIC_URL>` with the real host.
+- Rewrote the gitignored `ACCESS.md` from six bare `NAME=token` lines into a marker-facing page: URL, `/version`, `/ops`, one row per role with account id and class (taken from `src/store/seed-accounts.ts`), and the read-only `/ops` token. Done by a script that copied the values without printing them; `git check-ignore` confirms the file stays out of git.
+- Remaining list given: the walkthrough video; the alert history and trace check on `/ops`; the uptime monitor, then Done in the post-mortem; Azure auto-shutdown off for the marking window; the self-assessment; the zip; submit.
+Changed: `manual.md` is out of date (DeepSeek settings, the old `duplicateSubmissions` field, "tag after load test optimisations"), so the list follows the rubric and the repo state instead of the manual word for word.
+Rejected: Restoring `PA4.md` (deleted in `1ab68a6`): it is a group D item the user deferred, and deleting or restoring files needs the user's go-ahead. Setting the self-assessed total myself: a suggested range is given, the user decides.
+By hand: The team deployed `pa5`, wrote the tokens into `ACCESS.md`, and records the video.
+
+## 2026-12-23 — self-assessment for PA5 and the walkthrough video link
+Tool: Claude Code
+Asked for: Update `SELF_ASSESSMENT_REPORT.md` and put the walkthrough video link (https://youtu.be/iuaeSZIz1b0) into `PA5.md`.
+Kept:
+- Video link in `PA5.md` §7.
+- `SELF_ASSESSMENT_REPORT.md` rewritten from the pre-deploy draft (66) to **90**: 9 / 18 / 19 / 17 / 18 / 9. Every row has evidence and a reason for each lost point, and there is a *What we did not manage* section.
+- Evidence read from the live host through the read-only `/ops` API (the token from `ACCESS.md` was used in the request and never printed):
+  - 65 `slo_judge_latency_breach` and 2 `queue_oldest_job_age_breach` alerts between 08:04:25Z and 08:08:10Z, matching the load test.
+  - `GET /api/v1/obs/logs?id=77826ae6-…` returns the 5 structured lines of that submission, including the alert `warn` line.
+  - Its trace has 6 spans, with the model span showing `gemini-3.5-flash-lite`, 1 324/183 tokens and $0.000855.
+  - A scan of 409 live log lines found 0 keys, 0 Bearer tokens, 0 marking tokens and 0 student ids or usernames.
+- All cited commits checked to exist with `git cat-file`.
+Changed:
+- My first draft said "checked: no API key or student data in logs" before any check. I ran the scan, then replaced the sentence with the measured counts.
+- I first queried logs with `relatedId=`, which the API ignores (it returned the latest 100 lines). The filter is `id=` (`src/routes/observability.ts`).
+Rejected:
+- Scoring 18–20 on criterion 4: the linked commit `80be5ce` predates the run, and the next worker increase was not measured.
+- Leaving out the red Eval Gate on the `pa5` tag run (51290249704). It is listed in *What we did not manage*, with the cause from its log: Gemini free-tier 429, 15 requests/min, because the `main` and tag runs called the model at the same time. The `main` run on the same commit (51289993881) is green.
+- Re-running that CI job myself (it spends the team's model quota).
+By hand: The team recorded and uploaded the video; the user chooses the final total and the zip name.
+
+## 2026-12-23 — explain and guide the external uptime-check follow-up
+Tool: Claude Code
+Asked for: Explain the post-mortem follow-up "external uptime check" that is still Open, and how to set it up.
+Kept:
+- Explained why the follow-up exists. Post-mortem §4 says the crash loop of 2026-11-28 cannot be caught by our own alerts, because they run inside the API process; when the API cannot start, nothing alerts.
+- Step-by-step UptimeRobot setup (free plan):
+  - An HTTPS monitor on `/healthz` every 5 min with an email alert.
+  - A public status page as evidence the markers can open.
+  - An optional controlled test: stop `leetkob-api` for about 6 minutes, check that the "down" email arrives, then start it again.
+  - Afterwards: the row text to switch to Done, and the self-assessment line to remove.
+Changed: Nothing.
+Rejected:
+- A GitHub Actions cron ping (changing `.github/workflows` needs the user's approval under AGENTS.md, and it is slower to set up).
+- Running the downtime test during the marking window (24–30/12), when markers may be trying the URL.
+By hand: The user creates the UptimeRobot account and monitor with their own email.
+
+## 2026-12-23 — close the uptime follow-up and package the PA5 submission
+Tool: Claude Code
+Asked for: Record the UptimeRobot status page and screenshot in the post-mortem, then build the submission zip.
+Kept:
+- Checked the evidence before writing it down. The status page https://stats.uptimerobot.com/8cq5qwmM26 answers 200. The user's screenshot shows two HTTP monitors (`/` and `/healthz`), 5-minute interval, both Up at 100%.
+- Renamed `uptime-monitor.png.png` to `docs/postmortem/uptime-monitor.png`.
+- Post-mortem: last follow-up row set to **Done** with the status page and screenshot. §4 Detection now says the crash loop is caught by the external check, not by the in-app alerts.
+- `SELF_ASSESSMENT_REPORT.md`: criterion 5 raised from 18 to 19, total 91, zip `_91`; the Open item removed from *What we did not manage*.
+Changed: Nothing after review.
+Rejected: Claiming that the uptime alert was proven by an outage. No down/up test was run, so the post-mortem row and the self-assessment both say the alert path is untested.
+By hand: The user created the UptimeRobot monitors, the status page and the screenshot.

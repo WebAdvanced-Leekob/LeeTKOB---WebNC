@@ -120,4 +120,4 @@ curl -i -X POST "https://leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com/api/v1
 - **Document:** [docs/postmortem/2026-11-28-api-restart-crash-loop-and-stranded-jobs.md](docs/postmortem/2026-11-28-api-restart-crash-loop-and-stranded-jobs.md)
 
 ## 7. Walkthrough Recording
-- **Link (unlisted video, ≤ 10 min, recorded after tagging `pa5`):** `<FILL_IN_AFTER_RECORDING>`
+- **Link (unlisted video, ≤ 10 min, recorded after tagging `pa5`):** [https://youtu.be/iuaeSZIz1b0](https://youtu.be/iuaeSZIz1b0)
