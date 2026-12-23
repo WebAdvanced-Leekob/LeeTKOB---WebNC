@@ -896,3 +896,14 @@ Kept:
 Changed: Nothing after review.
 Rejected: Claiming that the uptime alert was proven by an outage. No down/up test was run, so the post-mortem row and the self-assessment both say the alert path is untested.
 By hand: The user created the UptimeRobot monitors, the status page and the screenshot.
+
+## 2026-12-23 — fix the submission zip that opened empty in Windows Explorer
+Tool: Claude Code
+Asked for: Find out why the submission zip looked empty and fix it.
+Kept:
+- Cause: my first zip was made with `tar -a -cf … .`, so every entry was stored as `./…` (for example `./PA5.md`). Windows Explorer shows such a zip as empty, even though `tar -tf` listed all 1370 entries. My own check only used `tar -tf`, so it missed what the user would see.
+- Rebuilt with Python `zipfile`: 1043 files under one top folder `LeeTKOB---WebNC/`, same exclusions as before (`.env`, `node_modules`, `dist`, `.leetkob-data`, `target`, `smoke-test`, `rubric`).
+- Checked the new zip three ways: `testzip()` reports no bad entries; Explorer's own Shell.Application view shows the folder with 39 items; and the extracted copy's `.git` gives `pa5` = `0561810` and HEAD = the final docs commit.
+Changed: The packaging command, from `tar` with a `.` argument to Python `zipfile` with explicit relative paths.
+Rejected: `Compress-Archive` (older versions skip hidden folders such as `.git`).
+By hand: The user noticed the empty zip.
