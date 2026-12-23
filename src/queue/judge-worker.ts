@@ -241,10 +241,16 @@ export class JudgeWorker {
         attributes: { reviewItemsCount: items.length },
       });
       const totalJudgeMs = storeEnd.getTime() - jobStart.getTime();
+      // The SLO counts from the moment the API accepted the submission, so a
+      // long queue wait shows up in the SLO and its alert (not only judge time).
+      const resultLatencyMs = enqueuedAt
+        ? Math.max(totalJudgeMs, storeEnd.getTime() - Date.parse(enqueuedAt))
+        : totalJudgeMs;
       defaultObsStore.recordJudgeCompleted(
         job.submissionId,
-        totalJudgeMs,
-        items.map((x) => x.item.verdict)
+        resultLatencyMs,
+        items.map((x) => x.item.verdict),
+        totalJudgeMs
       );
       defaultObsStore.log(
         failed ? 'error' : 'info',

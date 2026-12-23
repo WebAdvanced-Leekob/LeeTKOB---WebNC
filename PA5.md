@@ -88,8 +88,11 @@ curl -i -X POST "https://<PUBLIC_HOST>/api/v1/submissions/<SUB2_ID>/appeals" \
   - Distributed trace waterfall: `GET /api/v1/obs/traces/<submissionId>` (`http.submit` → `queue.wait` → `sandbox.judge` → `constraints.hard_rules` / `model.call` → `verdict.store`)
   - Alert history: `GET /api/v1/obs/alerts`
 - **Secret/PII protection:** Redacts API keys/tokens and strips `sanitizedPrompt`, `sourceCode`, `studentName`, and `mssv` from all logged metadata.
-- **SLO:** `submission_judge_latency_p95` — 95% of submissions receive a final judge result within 60 seconds (`SLO_JUDGE_LATENCY_MS=60000`).
-- **Alert rule:** `slo_judge_latency_breach` fires when a submission's judge duration exceeds `SLO_JUDGE_LATENCY_MS`, recording an alert event and matching structured warning log. Rehearsal endpoint (TA/Admin only): `POST /api/v1/obs/alerts/test-fire`.
+- **SLO:** `submission_judge_latency_p95` — 95% of submissions receive a final judge result within 60 seconds (`SLO_JUDGE_LATENCY_MS=60000`), **measured from the moment the API accepts the submission to the stored verdict (queue wait included)**. `/ops` shows it as `slo.observedP95Ms`; the worker's own processing time is shown separately as "Judge Time".
+- **Alert rules (history at `GET /api/v1/obs/alerts`, each with a matching `leetkob-alerts` log line):**
+  - `queue_oldest_job_age_breach` (critical, stateful): evaluated every 5 s by the API process (`ALERT_EVAL_INTERVAL_MS`); goes `firing` when the oldest unfinished submission (queued, or stuck in `processing` by a dead worker) is older than `SLO_JUDGE_LATENCY_MS`, and `resolved` when it drops back. It fires during a backlog, before any late job completes.
+  - `slo_judge_latency_breach` (warning): written when a submission's submit-to-verdict latency exceeds `SLO_JUDGE_LATENCY_MS`.
+  - Rehearsal endpoint (TA/Admin only, labelled as a rehearsal): `POST /api/v1/obs/alerts/test-fire`.
 
 ## 5. Load Test (80 submissions)
 - **Command:**

@@ -178,25 +178,44 @@ export class SubmissionQueue {
   }
 
   /**
-   * Returns current queue depth and age (in ms) of the oldest queued job.
+   * Returns current queue depth, the age (in ms) of the oldest queued job, and
+   * the age of the oldest unfinished job: queued, or still `processing` with
+   * no stored result (a job a dead worker left behind).
    */
-  getQueueMetrics(): { depth: number; oldestQueuedAgeMs: number } {
+  getQueueMetrics(): {
+    depth: number;
+    oldestQueuedAgeMs: number;
+    unfinishedCount: number;
+    oldestUnfinishedAgeMs: number;
+  } {
     const state = this.readState();
-    const depth = state.queue.length;
-    if (depth === 0) {
-      return { depth: 0, oldestQueuedAgeMs: 0 };
-    }
     const now = Date.now();
     const enqueuedMap = state.enqueuedAt ?? {};
-    let oldestMs = 0;
+    const ageOf = (submissionId: string): number => {
+      const ts = enqueuedMap[submissionId];
+      return ts ? Math.max(0, now - Date.parse(ts)) : 0;
+    };
+    let oldestQueuedAgeMs = 0;
     for (const job of state.queue) {
-      const ts = enqueuedMap[job.submissionId];
-      if (ts) {
-        const age = Math.max(0, now - Date.parse(ts));
-        if (age > oldestMs) oldestMs = age;
+      oldestQueuedAgeMs = Math.max(oldestQueuedAgeMs, ageOf(job.submissionId));
+    }
+    let unfinishedCount = 0;
+    let oldestUnfinishedAgeMs = 0;
+    for (const [id, status] of Object.entries(state.statuses)) {
+      if (
+        (status === 'queued' || status === 'processing') &&
+        !state.results[id]
+      ) {
+        unfinishedCount += 1;
+        oldestUnfinishedAgeMs = Math.max(oldestUnfinishedAgeMs, ageOf(id));
       }
     }
-    return { depth, oldestQueuedAgeMs: oldestMs };
+    return {
+      depth: state.queue.length,
+      oldestQueuedAgeMs,
+      unfinishedCount,
+      oldestUnfinishedAgeMs,
+    };
   }
 
   /**

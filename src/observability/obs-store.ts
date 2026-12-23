@@ -77,9 +77,14 @@ interface ObsStoreState {
   spans: TraceSpan[];
   httpEvents: HttpMetricEvent[];
   modelEvents: ModelMetricEvent[];
+  /** Sandbox + review processing time per submission ("judge time"). */
   judgeDurationsMs: number[];
+  /** Submit -> stored verdict, queue wait included: what the SLO is about. */
+  resultLatenciesMs?: number[];
   enqueuedAtBySubmission: Record<string, string>;
   alerts: AlertEvent[];
+  /** Rule -> id of its alert that is currently firing (stateful rules only). */
+  activeAlerts?: Record<string, string>;
   verdictCounts: {
     pass: number;
     violation: number;
@@ -160,6 +165,11 @@ function sanitizeMeta(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+function pushCapped<T>(list: T[], value: T, max: number): void {
+  list.push(value);
+  if (list.length > max) list.splice(0, list.length - max);
+}
+
 function createEmptyObsState(): ObsStoreState {
   return {
     logs: [],
@@ -167,8 +177,10 @@ function createEmptyObsState(): ObsStoreState {
     httpEvents: [],
     modelEvents: [],
     judgeDurationsMs: [],
+    resultLatenciesMs: [],
     enqueuedAtBySubmission: {},
     alerts: [],
+    activeAlerts: {},
     verdictCounts: {
       pass: 0,
       violation: 0,
@@ -311,40 +323,40 @@ export class ObservabilityStore {
     });
   }
 
+  /**
+   * Records one finished submission. `latencyMs` runs from the moment the API
+   * accepted the submission to the stored verdict (queue wait included), and
+   * is what the SLO and its alert measure; `processingMs` is the worker's own
+   * judge time (defaults to `latencyMs` for callers that only know one).
+   */
   recordJudgeCompleted(
     submissionId: string,
-    durationMs: number,
-    verdicts: Array<'pass' | 'violation' | 'unsure'>
+    latencyMs: number,
+    verdicts: Array<'pass' | 'violation' | 'unsure'>,
+    processingMs: number = latencyMs
   ): void {
     const sloMs = getSloJudgeLatencyMs();
     const firedAlert = this.updateState<AlertEvent | null>((state) => {
-      state.judgeDurationsMs.push(durationMs);
-      if (state.judgeDurationsMs.length > MAX_JUDGE_SAMPLES) {
-        state.judgeDurationsMs.splice(
-          0,
-          state.judgeDurationsMs.length - MAX_JUDGE_SAMPLES
-        );
-      }
+      pushCapped(state.judgeDurationsMs, processingMs, MAX_JUDGE_SAMPLES);
+      if (!state.resultLatenciesMs) state.resultLatenciesMs = [];
+      pushCapped(state.resultLatenciesMs, latencyMs, MAX_JUDGE_SAMPLES);
       for (const v of verdicts) {
         state.verdictCounts[v] = (state.verdictCounts[v] ?? 0) + 1;
       }
-      if (durationMs > sloMs) {
+      if (latencyMs > sloMs) {
         const alert: AlertEvent = {
           id: randomUUID(),
           time: new Date().toISOString(),
           rule: 'slo_judge_latency_breach',
           severity: 'warning',
           status: 'firing',
-          message: `Submission ${submissionId} took ${Math.round(durationMs)}ms to judge, exceeding SLO target of ${sloMs}ms.`,
+          message: `Submission ${submissionId} got its judge result ${Math.round(latencyMs)}ms after it was submitted, exceeding SLO target of ${sloMs}ms.`,
           sloTargetMs: sloMs,
-          observedValue: Math.round(durationMs),
+          observedValue: Math.round(latencyMs),
           threshold: sloMs,
           relatedId: submissionId,
         };
-        state.alerts.push(alert);
-        if (state.alerts.length > MAX_ALERTS) {
-          state.alerts.splice(0, state.alerts.length - MAX_ALERTS);
-        }
+        pushCapped(state.alerts, alert, MAX_ALERTS);
         return { result: alert, changed: true };
       }
       return { result: null, changed: true };
@@ -360,6 +372,67 @@ export class ObservabilityStore {
         threshold: firedAlert.threshold,
       });
     }
+  }
+
+  /**
+   * Stateful alert on the oldest unfinished job (queued, or stuck in
+   * processing). Fires once when its age passes the SLO target and resolves
+   * once it drops back, so a backlog or a dead worker is caught while it is
+   * happening, not only when a late job finally completes. Called on a timer
+   * by the API process. Returns the alert event it wrote, if any.
+   */
+  evaluateQueueAge(
+    oldestUnfinishedAgeMs: number,
+    unfinishedCount: number
+  ): AlertEvent | null {
+    const rule = 'queue_oldest_job_age_breach';
+    const thresholdMs = getSloJudgeLatencyMs();
+    const event = this.updateState<AlertEvent | null>((state) => {
+      if (!state.activeAlerts) state.activeAlerts = {};
+      const active = state.activeAlerts[rule];
+      const breached = oldestUnfinishedAgeMs > thresholdMs;
+      if (breached === Boolean(active)) {
+        return { result: null, changed: false };
+      }
+      const alert: AlertEvent = {
+        id: randomUUID(),
+        time: new Date().toISOString(),
+        rule,
+        severity: 'critical',
+        status: breached ? 'firing' : 'resolved',
+        message: breached
+          ? `Oldest unfinished submission has waited ${Math.round(oldestUnfinishedAgeMs)}ms (${unfinishedCount} unfinished), above the ${thresholdMs}ms SLO target.`
+          : `Queue recovered: oldest unfinished submission is ${Math.round(oldestUnfinishedAgeMs)}ms old (${unfinishedCount} unfinished).`,
+        sloTargetMs: thresholdMs,
+        observedValue: Math.round(oldestUnfinishedAgeMs),
+        threshold: thresholdMs,
+      };
+      if (breached) {
+        state.activeAlerts[rule] = alert.id;
+      } else {
+        alert.relatedId = active;
+        delete state.activeAlerts[rule];
+      }
+      pushCapped(state.alerts, alert, MAX_ALERTS);
+      return { result: alert, changed: true };
+    });
+
+    if (event) {
+      this.log(
+        event.status === 'firing' ? 'warn' : 'info',
+        'leetkob-alerts',
+        event.relatedId ?? event.id,
+        event.message,
+        {
+          rule: event.rule,
+          severity: event.severity,
+          status: event.status,
+          observedValue: event.observedValue,
+          threshold: event.threshold,
+        }
+      );
+    }
+    return event;
   }
 
   recordModelCall(event: Omit<ModelMetricEvent, 'time'>): void {
@@ -476,6 +549,7 @@ export class ObservabilityStore {
   getSummary(extra: {
     queueDepth: number;
     oldestQueuedAgeMs: number;
+    oldestUnfinishedAgeMs?: number;
     costCapUsd: number | null;
     totalSpendUsd: number;
   }) {
@@ -536,15 +610,14 @@ export class ObservabilityStore {
         : Math.round((state.verdictCounts.unsure / totalVerdicts) * 10000) /
           100;
 
+    // The SLO is measured from submit to stored verdict, queue wait included.
     const sloTargetMs = getSloJudgeLatencyMs();
-    const withinSloCount = state.judgeDurationsMs.filter(
-      (d) => d <= sloTargetMs
-    ).length;
+    const latencies = state.resultLatenciesMs ?? [];
+    const withinSloCount = latencies.filter((d) => d <= sloTargetMs).length;
     const sloCompliancePct =
-      state.judgeDurationsMs.length === 0
+      latencies.length === 0
         ? 100
-        : Math.round((withinSloCount / state.judgeDurationsMs.length) * 10000) /
-          100;
+        : Math.round((withinSloCount / latencies.length) * 10000) / 100;
 
     const effectiveSpendUsd = Math.max(extra.totalSpendUsd, modelEventsSpend);
     const spendPctOfCap =
@@ -566,6 +639,8 @@ export class ObservabilityStore {
       queue: {
         depth: extra.queueDepth,
         oldestQueuedAgeMs: extra.oldestQueuedAgeMs,
+        oldestUnfinishedAgeMs:
+          extra.oldestUnfinishedAgeMs ?? extra.oldestQueuedAgeMs,
       },
       judge: {
         completedCount: state.judgeDurationsMs.length,
@@ -593,15 +668,20 @@ export class ObservabilityStore {
         description: `95% of submissions receive a final judge result within ${Math.round(sloTargetMs / 1000)} seconds`,
         targetMs: sloTargetMs,
         targetCompliancePct: 95,
+        measuredFrom: 'submission accepted by the API',
+        measuredTo: 'judge verdict stored',
+        sampleCount: latencies.length,
         observedCompliancePct: sloCompliancePct,
-        observedP95Ms: judgeP95Ms,
+        observedP50Ms: percentile(latencies, 50),
+        observedP95Ms: percentile(latencies, 95),
         status:
-          state.judgeDurationsMs.length === 0 || sloCompliancePct >= 95
+          latencies.length === 0 || sloCompliancePct >= 95
             ? 'healthy'
             : 'breached',
       },
       alerts: {
-        totalFired: state.alerts.length,
+        totalFired: state.alerts.filter((a) => a.status === 'firing').length,
+        activeRules: Object.keys(state.activeAlerts ?? {}),
         latest: state.alerts[state.alerts.length - 1] ?? null,
       },
     };
