@@ -29,7 +29,11 @@ import {
   getTotalSpentUsd,
   resolveModelProvider,
 } from './call-logger.js';
-import { validateModelOutput, withTimeout } from './guardrails.js';
+import {
+  MODEL_OUTPUT_JSON_SCHEMA,
+  validateModelOutput,
+  withTimeout,
+} from './guardrails.js';
 import { buildSanitizedPrompt } from './prompt-sanitizer.js';
 
 export interface ProviderCallResult {
@@ -210,7 +214,14 @@ export async function callGeminiApi(
         ],
         generationConfig: {
           temperature: 0.1,
-          responseMimeType: 'application/json',
+          // Structured output: the reply is guaranteed to be valid JSON of this
+          // shape (responseSchema/responseJsonSchema are deprecated in v1beta).
+          responseFormat: {
+            text: {
+              mimeType: 'APPLICATION_JSON',
+              schema: MODEL_OUTPUT_JSON_SCHEMA,
+            },
+          },
         },
       }),
     });

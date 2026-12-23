@@ -50,6 +50,43 @@ export function withTimeout<T>(
 }
 
 /**
+ * JSON Schema of the model's answer, the same shape validateModelOutput()
+ * checks. Sent to Gemini as structured output so the reply is always
+ * syntactically valid JSON: without it, an evidence line such as
+ * `cout << "x";` came back with unescaped quotes, the parse failed and every
+ * constraint of the submission fell back to `unsure (schema_mismatch)`.
+ * Values are still checked here (verdict, constraint ids, evidence vs code).
+ */
+export const MODEL_OUTPUT_JSON_SCHEMA = {
+  type: 'object',
+  properties: {
+    verdicts: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          constraintId: { type: 'string' },
+          verdict: { type: 'string', enum: ['pass', 'violation', 'unsure'] },
+          evidence: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                line: { type: 'integer', minimum: 1 },
+                text: { type: 'string' },
+              },
+              required: ['line', 'text'],
+            },
+          },
+        },
+        required: ['constraintId', 'verdict', 'evidence'],
+      },
+    },
+  },
+  required: ['verdicts'],
+} as const;
+
+/**
  * Parses strict raw JSON from model output without stripping code fences or prose.
  * Any markdown code fence or leading/trailing prose must fail JSON.parse and become unsure.
  */
