@@ -32,13 +32,24 @@ export interface JudgeWorkerOptions {
   seed?: number;
   /** Jobs judged at the same time by this worker (default 1). */
   concurrency?: number;
+  /** First wait after a sandbox outage, doubled per failure in a row (default 2 s). */
+  sandboxRetryBaseMs?: number;
+  /** Longest wait between sandbox retries (default 30 s). */
+  sandboxRetryMaxMs?: number;
 }
+
+/** startAndDrain() gives up after this many sandbox outages in a row. */
+const MAX_DRAIN_OUTAGE_RETRIES = 5;
 
 export class JudgeWorker {
   private isRunning = false;
   private activeJobs = 0;
   private concurrency = 1;
   private readonly rng: () => number;
+  private readonly sandboxRetryBaseMs: number;
+  private readonly sandboxRetryMaxMs: number;
+  private sandboxFailures = 0;
+  private sandboxRetryAt = 0;
 
   constructor(
     private readonly queue: SubmissionQueue = defaultSubmissionQueue,
@@ -60,6 +71,8 @@ export class JudgeWorker {
     if (options?.concurrency !== undefined) {
       this.setConcurrency(options.concurrency);
     }
+    this.sandboxRetryBaseMs = options?.sandboxRetryBaseMs ?? 2000;
+    this.sandboxRetryMaxMs = options?.sandboxRetryMaxMs ?? 30000;
   }
 
   private setConcurrency(concurrency: number): void {
@@ -83,16 +96,63 @@ export class JudgeWorker {
     this.isRunning = true;
   }
 
-  /** Use the same pipeline for manual draining and background polling. */
+  /**
+   * Use the same pipeline for manual draining and background polling. Waits
+   * out a sandbox outage (up to MAX_DRAIN_OUTAGE_RETRIES times) instead of
+   * returning with jobs still queued.
+   */
   async startAndDrain(): Promise<void> {
     this.start();
-    while (await this.processNext()) {
-      // Continue until stopped or the queue is empty.
+    let outages = 0;
+    for (;;) {
+      if (await this.processNext()) continue;
+      const waitMs = this.sandboxRetryAt - Date.now();
+      if (!this.isRunning || waitMs <= 0) return; // queue empty or stopped
+      if (++outages > MAX_DRAIN_OUTAGE_RETRIES) return;
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
     }
   }
 
+  /**
+   * The sandbox failed, not the student's code: give the job back to the
+   * queue (front, receipt time kept) and pause new jobs with a growing delay.
+   * Nothing is stored, so the student never gets a 0 for an outage; a long
+   * outage shows up as the queue-age alert instead.
+   */
+  private async deferForSandboxOutage(
+    submissionId: string,
+    enqueuedAt: string | null,
+    reason: string
+  ): Promise<void> {
+    await this.queue.release(submissionId);
+    if (enqueuedAt) defaultObsStore.markEnqueued(submissionId, enqueuedAt);
+    this.sandboxFailures += 1;
+    const delayMs = Math.min(
+      this.sandboxRetryBaseMs * 2 ** (this.sandboxFailures - 1),
+      this.sandboxRetryMaxMs
+    );
+    this.sandboxRetryAt = Date.now() + delayMs;
+    defaultObsStore.log(
+      'error',
+      'leetkob-worker',
+      submissionId,
+      'Sandbox unavailable: submission re-queued, not judged',
+      {
+        reason,
+        retryInMs: delayMs,
+        consecutiveFailures: this.sandboxFailures,
+      }
+    );
+  }
+
   async processNext(): Promise<boolean> {
-    if (!this.isRunning || this.activeJobs >= this.concurrency) return false;
+    if (
+      !this.isRunning ||
+      this.activeJobs >= this.concurrency ||
+      Date.now() < this.sandboxRetryAt
+    ) {
+      return false;
+    }
     this.activeJobs += 1;
     try {
       const job = await this.queue.dequeue();
@@ -141,6 +201,9 @@ export class JudgeWorker {
           testCases: job.testCases,
         });
       } catch (error) {
+        // The runner reports sandbox outages as `infrastructureError` (retried
+        // below). An unexpected exception may repeat for this very submission,
+        // so it is stored as a failure rather than retried forever.
         const errorMessage =
           error instanceof Error ? error.message : String(error);
         failed = true;
@@ -165,14 +228,26 @@ export class JudgeWorker {
         startTime: sandboxStart.toISOString(),
         endTime: sandboxEnd.toISOString(),
         durationMs: sandboxEnd.getTime() - sandboxStart.getTime(),
-        status: failed ? 'error' : 'ok',
+        status: failed || result.infrastructureError ? 'error' : 'ok',
         attributes: {
           sandboxStatus: result.status,
           passedTests: result.passedTests,
           totalTests: result.totalTests,
           compileSuccess: result.compileSuccess,
+          ...(result.infrastructureError
+            ? { infrastructureError: result.infrastructureError }
+            : {}),
         },
       });
+      if (result.infrastructureError) {
+        await this.deferForSandboxOutage(
+          job.submissionId,
+          enqueuedAt,
+          result.infrastructureError
+        );
+        return false;
+      }
+      this.sandboxFailures = 0;
 
       const lab = this.dataStore.getLab(job.labId);
       const items: { item: StoredReviewQueueItem; randomValue?: number }[] = [];

@@ -58,7 +58,14 @@ export function compareTokens(actual: string, expected: string): boolean {
  */
 export function isDockerAvailable(): boolean {
   try {
-    execSync('docker info', { stdio: 'ignore', timeout: 5000 });
+    // Runs before every job. `docker info` gathers the whole daemon state
+    // (3.5 s on Docker Desktop even when idle), so under load it hit the 5 s
+    // timeout and reported a healthy daemon as down. `docker version` asks
+    // only the daemon's /version endpoint and still fails when it is down.
+    execSync('docker version --format {{.Server.Version}}', {
+      stdio: 'ignore',
+      timeout: 5000,
+    });
     return true;
   } catch {
     return false;
@@ -79,22 +86,43 @@ export async function runSandboxCode(
   };
 
   if (!isDockerAvailable()) {
-    return {
-      compileSuccess: false,
-      compileOutput:
-        'Docker daemon is not available. Sandbox execution requires Docker.',
-      status: 'RUNTIME_ERROR',
-      passedTests: 0,
-      totalTests: testCases.length,
-      cpuTimeMs: 0,
-      memoryKb: 0,
-      stdout: '',
-      stderr: 'Docker daemon is not available.',
-    };
+    return sandboxUnavailable(
+      'Docker daemon is not available. Sandbox execution requires Docker.',
+      testCases.length
+    );
   }
 
   return executeInDockerSandbox(sourceCode, limits, testCases);
 }
+
+/**
+ * The sandbox itself failed (Docker down, container would not start, docker
+ * exec could not run): nothing was judged. Still fails closed (no code runs
+ * outside the sandbox, compileSuccess is false), and `infrastructureError`
+ * tells the worker to put the job back in the queue instead of storing this
+ * as the student's result. Never derived from the program's own output or
+ * exit code, which the student controls.
+ */
+function sandboxUnavailable(
+  reason: string,
+  totalTests: number
+): SandboxExecutionResult {
+  return {
+    compileSuccess: false,
+    compileOutput: reason,
+    status: 'RUNTIME_ERROR',
+    passedTests: 0,
+    totalTests,
+    cpuTimeMs: 0,
+    memoryKb: 0,
+    stdout: '',
+    stderr: reason,
+    infrastructureError: reason,
+  };
+}
+
+/** `docker exec` exits with 125 when the daemon fails; g++ and bash never do. */
+const DOCKER_EXEC_DAEMON_ERROR = 125;
 
 function killSandboxContainer(
   containerName: string,
@@ -210,6 +238,7 @@ function compileInContainer(
   output: string;
   stdout: string;
   stderr: string;
+  infrastructureError?: string;
 }> {
   const compileCmd =
     'cat > /sandbox/solution.cpp && g++ -std=c++17 -O2 /sandbox/solution.cpp -o /sandbox/solution';
@@ -261,6 +290,9 @@ function compileInContainer(
         output,
         stdout,
         stderr,
+        ...(code === DOCKER_EXEC_DAEMON_ERROR
+          ? { infrastructureError: `docker exec failed: ${output}` }
+          : {}),
       });
     });
 
@@ -273,6 +305,7 @@ function compileInContainer(
         output: err.message,
         stdout,
         stderr: err.message,
+        infrastructureError: `docker exec could not start: ${err.message}`,
       });
     });
   });
@@ -287,6 +320,7 @@ function runSingleTestInContainer(
   stdout: string;
   stderr: string;
   executionTimeMs: number;
+  infrastructureError?: string;
 }> {
   const cpuSec = Math.max(1, Math.ceil(limits.cpuTimeLimitMs / 1000));
   const maxOutputBytes = limits.outputLimitKb * 1024;
@@ -405,6 +439,7 @@ function runSingleTestInContainer(
         stdout,
         stderr: err.message,
         executionTimeMs: Date.now() - startTime,
+        infrastructureError: `docker exec could not start: ${err.message}`,
       });
     });
   });
@@ -426,6 +461,12 @@ async function executeInDockerSandbox(
     await startSandboxContainer(containerName, dockerImage, limits);
 
     const compileResult = await compileInContainer(containerName, sourceCode);
+    if (compileResult.infrastructureError) {
+      return sandboxUnavailable(
+        compileResult.infrastructureError,
+        testCases.length
+      );
+    }
     if (!compileResult.success) {
       return {
         compileSuccess: false,
@@ -474,6 +515,9 @@ async function executeInDockerSandbox(
         testCase.input
       );
 
+      if (runResult.infrastructureError) {
+        return sandboxUnavailable(runResult.infrastructureError, totalTests);
+      }
       maxCpuTimeMs = Math.max(maxCpuTimeMs, runResult.executionTimeMs);
       lastStdout = runResult.stdout;
       lastStderr = runResult.stderr;
@@ -516,18 +560,10 @@ async function executeInDockerSandbox(
       testResults,
     };
   } catch (err) {
+    // Only container start-up and docker failures reach here (compile and test
+    // runs resolve with their own status), so this is the sandbox, not the code.
     const message = err instanceof Error ? err.message : String(err);
-    return {
-      compileSuccess: false,
-      compileOutput: message,
-      status: 'RUNTIME_ERROR',
-      passedTests: 0,
-      totalTests: testCases.length,
-      cpuTimeMs: 0,
-      memoryKb: 0,
-      stdout: '',
-      stderr: message,
-    };
+    return sandboxUnavailable(message, testCases.length);
   } finally {
     removeSandboxContainer(containerName);
   }

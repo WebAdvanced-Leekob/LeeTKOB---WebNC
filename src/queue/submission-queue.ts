@@ -126,6 +126,27 @@ export class SubmissionQueue {
   }
 
   /**
+   * Put back a job the worker took but could not judge (the sandbox was
+   * down): front of the queue, status `queued`, original enqueue time kept so
+   * the queue-age alert and the SLO still count the whole wait.
+   */
+  async release(submissionId: string): Promise<boolean> {
+    return this.updateState((state) => {
+      const job = state.jobs[submissionId];
+      if (
+        !job ||
+        state.statuses[submissionId] !== 'processing' ||
+        state.results[submissionId]
+      ) {
+        return { result: false, changed: false };
+      }
+      state.statuses[submissionId] = 'queued';
+      state.queue.unshift(structuredClone(job));
+      return { result: true, changed: true };
+    });
+  }
+
+  /**
    * Get submission job details by ID
    */
   async getJob(submissionId: string): Promise<SubmissionJob | null> {

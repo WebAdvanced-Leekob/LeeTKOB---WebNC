@@ -56,4 +56,9 @@ export interface SandboxExecutionResult {
   stderr: string;
   /** Per-test outcomes (FAQ-02); absent when no test ran (compile error, no tests). */
   testResults?: TestRunResult[];
+  /**
+   * Set when the sandbox itself failed and nothing was judged. The worker
+   * re-queues the job instead of storing this as the student's result.
+   */
+  infrastructureError?: string;
 }
