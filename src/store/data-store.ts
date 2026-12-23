@@ -86,6 +86,18 @@ function createEmptyDataStoreState(): DataStoreState {
   };
 }
 
+/** The TA-configured deduction of a constraint (fallback when the lab no longer lists it). */
+function constraintDeduction(
+  constraints: Lab['constraints'],
+  constraintId: string,
+  fallback: number
+): number {
+  const constraint = constraints.find((c) => c.id === constraintId);
+  return typeof constraint?.deduction === 'number'
+    ? constraint.deduction
+    : fallback;
+}
+
 function computeSubmissionMarkFromState(
   state: DataStoreState,
   submission: StoredSubmission
@@ -119,11 +131,18 @@ function computeSubmissionMarkFromState(
       item.verdict === 'violation'
   );
 
+  // FAQ-11: the deduction always comes from the lab's constraint, never from
+  // the item, so a TA override (unsure/pass -> violation) deducts the full amount.
+  const constraints = state.labs[submission.labId]?.constraints ?? [];
   const deductions: DeductionItem[] = violationItems.map((item) => ({
     reviewItemId: item.id,
     constraintId: item.constraintId,
     constraintDescription: item.constraintDescription,
-    deduction: item.suggestedDeduction,
+    deduction: constraintDeduction(
+      constraints,
+      item.constraintId,
+      item.suggestedDeduction
+    ),
     evidence: structuredClone(item.evidence),
     reason:
       item.reviewDecision?.decision === 'override'
@@ -453,6 +472,15 @@ export class DataStore {
             ? (item.unsureReason ?? 'model_unsure')
             : null;
         if (decision.newVerdict === 'pass') item.evidence = [];
+        // Keep the queue's suggested deduction in step with the new verdict (FAQ-11).
+        item.suggestedDeduction =
+          decision.newVerdict === 'violation'
+            ? constraintDeduction(
+                state.labs[item.labId]?.constraints ?? [],
+                item.constraintId,
+                item.suggestedDeduction
+              )
+            : 0;
       }
       if (decision) item.reviewDecision = structuredClone(decision);
       item.status = 'reviewed';
