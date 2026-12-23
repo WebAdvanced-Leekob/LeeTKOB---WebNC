@@ -30,11 +30,14 @@ export function createSeededRng(seed: number): () => number {
 export interface JudgeWorkerOptions {
   rng?: () => number;
   seed?: number;
+  /** Jobs judged at the same time by this worker (default 1). */
+  concurrency?: number;
 }
 
 export class JudgeWorker {
   private isRunning = false;
-  private isProcessing = false;
+  private activeJobs = 0;
+  private concurrency = 1;
   private readonly rng: () => number;
 
   constructor(
@@ -54,14 +57,29 @@ export class JudgeWorker {
     } else {
       this.rng = () => Math.random();
     }
+    if (options?.concurrency !== undefined) {
+      this.setConcurrency(options.concurrency);
+    }
   }
 
-  /** Stop picking up new jobs; the current job is allowed to finish. */
+  private setConcurrency(concurrency: number): void {
+    this.concurrency = Number.isFinite(concurrency)
+      ? Math.max(1, Math.floor(concurrency))
+      : 1;
+  }
+
+  /** Stop picking up new jobs; jobs already running are allowed to finish. */
   stop(): void {
     this.isRunning = false;
   }
 
-  start(): void {
+  /**
+   * Start taking jobs. `concurrency` caps how many processNext() calls may
+   * judge at once; dequeue is atomic under the queue file lock, so two calls
+   * never receive the same job.
+   */
+  start(concurrency?: number): void {
+    if (concurrency !== undefined) this.setConcurrency(concurrency);
     this.isRunning = true;
   }
 
@@ -74,8 +92,8 @@ export class JudgeWorker {
   }
 
   async processNext(): Promise<boolean> {
-    if (!this.isRunning || this.isProcessing) return false;
-    this.isProcessing = true;
+    if (!this.isRunning || this.activeJobs >= this.concurrency) return false;
+    this.activeJobs += 1;
     try {
       const job = await this.queue.dequeue();
       if (!job) return false;
@@ -265,7 +283,7 @@ export class JudgeWorker {
       );
       return true;
     } finally {
-      this.isProcessing = false;
+      this.activeJobs -= 1;
     }
   }
 }
