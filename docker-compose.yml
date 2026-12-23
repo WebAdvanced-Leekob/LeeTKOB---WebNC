@@ -44,6 +44,9 @@ services:
       NODE_ENV: production
       SANDBOX_DOCKER_IMAGE: leetkob-sandbox:latest
       DOCKER_HOST: unix:///var/run/docker.sock
+      # Submissions judged at once by this single worker (one sandbox
+      # container each, 1 CPU / 256 MB). Scale here, never with worker replicas.
+      WORKER_CONCURRENCY: "${WORKER_CONCURRENCY:-3}"
       QUEUE_STORE_PATH: /app/.leetkob-data/submission-queue.json
       DATA_STORE_PATH: /app/.leetkob-data/data-store.json
       OBS_STORE_PATH: /app/.leetkob-data/obs-store.json

@@ -73,6 +73,12 @@ export interface Lab {
   testCases: TestCase[];
   constraints: ConstraintDefinition[];
   spendingCapUsd?: number;
+  /**
+   * Submission deadline (ISO-8601, compared with the server's receipt time).
+   * FAQ-03: no submission after it; FAQ-12: no Publish before it. A lab
+   * without one closes when it is published.
+   */
+  dueAt?: string;
 }
 
 /**
@@ -82,6 +88,8 @@ export interface PublishStatus {
   canPublish: boolean;
   unreviewedCount: number;
   reasons?: string[];
+  /** Present when the lab has a deadline (FAQ-12: no Publish before it). */
+  dueAt?: string;
 }
 
 export type AppealStatus = 'pending' | 'accepted' | 'rejected';
@@ -135,10 +143,19 @@ export interface ScoreAdjustment {
 export interface PublishedMarkSummary {
   published: true;
   publishedAt: string | null;
+  /** FAQ-02: true for the student's last submission, the one that is marked. */
+  counted: true;
   score: number;
   baseScore: number;
   isAccepted: boolean;
   deductions: DeductionItem[];
   appeals: Appeal[];
   scoreAdjustments: ScoreAdjustment[];
+}
+
+/** FAQ-02: an earlier submission of the same student after Publish: not marked. */
+export interface NotCountedMarkSummary {
+  published: true;
+  publishedAt: string | null;
+  counted: false;
 }

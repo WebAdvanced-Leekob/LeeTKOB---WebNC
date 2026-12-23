@@ -87,6 +87,19 @@ appealsRouter.post(
       }
     }
 
+    // FAQ-02: only the last submission is marked, so only it can be appealed.
+    if (!defaultDataStore.isCountedSubmission(submissionId)) {
+      sendProblemDetails(res, {
+        type: `${PROBLEM_BASE_URL}/submission-not-counted`,
+        title: 'Submission Not Counted',
+        status: 409,
+        detail:
+          'A later submission replaced this one; only your last submission is marked and can be appealed (FAQ-02).',
+        instance: req.originalUrl,
+      });
+      return;
+    }
+
     const { reviewItemId, reason } = (req.body ?? {}) as {
       reviewItemId?: unknown;
       reason?: unknown;
@@ -337,6 +350,18 @@ appealsRouter.post(
         'submission-not-found',
         'Submission Not Found'
       );
+      return;
+    }
+
+    if (!defaultDataStore.isCountedSubmission(submissionId)) {
+      sendProblemDetails(res, {
+        type: `${PROBLEM_BASE_URL}/submission-not-counted`,
+        title: 'Submission Not Counted',
+        status: 409,
+        detail:
+          "A later submission of the same student replaced this one; adjust the student's last submission (FAQ-02).",
+        instance: req.originalUrl,
+      });
       return;
     }
 

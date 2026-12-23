@@ -5,6 +5,7 @@ import type {
   AuthUser,
   DeductionItem,
   Lab,
+  NotCountedMarkSummary,
   PublishedMarkSummary,
   PublishStatus,
   ReviewItemStatus,
@@ -17,6 +18,7 @@ import type {
   SandboxExecutionResult,
   SubmissionJob,
 } from '../types/sandbox.types.js';
+import { splitSourceLines } from '../utils/source-lines.js';
 import {
   readJsonFile,
   resolveDefaultStorePath,
@@ -35,9 +37,26 @@ export interface StoredReviewQueueItem extends ReviewQueueItem {
   reviewDecision?: ReviewDecision;
 }
 
+/** FAQ-10: who decided, when, the verdict before and the verdict after. */
+export interface ReviewDecisionLogEntry {
+  decidedBy: string;
+  decidedAt: string;
+  decision: 'confirm' | 'override';
+  previousVerdict: Verdict;
+  newVerdict: Verdict;
+  reason?: string;
+  evidenceLines?: number[];
+}
+
 export type ReviewDecision =
   | { decision: 'confirm' }
-  | { decision: 'override'; newVerdict: Verdict; reason?: string };
+  | {
+      decision: 'override';
+      newVerdict: Verdict;
+      reason?: string;
+      /** Code lines (from 1) the TA points to when choosing `violation` (FAQ-09). */
+      evidenceLines?: number[];
+    };
 
 export interface StoredLab extends Lab {
   status?: 'published';
@@ -70,6 +89,14 @@ interface DataStoreState {
   removedDeductionItemIds?: Record<string, boolean>;
   scoreAdjustments?: Record<string, ScoreAdjustment>;
   manualScoreOverrides?: Record<string, number>;
+  /** Server time each submission was received (FAQ-03), by submission id. */
+  submissionReceivedAt?: Record<string, string>;
+  /** Pass verdicts the sampler did not put in the queue (FAQ-10 top-up pool). */
+  unsampledPasses?: Record<string, StoredReviewQueueItem>;
+  /** Ids of review items that entered the queue as a sampled pass. */
+  sampledPassItemIds?: Record<string, true>;
+  /** FAQ-10: every TA decision per review item id, oldest first. */
+  reviewDecisionLog?: Record<string, ReviewDecisionLogEntry[]>;
 }
 
 function createEmptyDataStoreState(): DataStoreState {
@@ -83,7 +110,50 @@ function createEmptyDataStoreState(): DataStoreState {
     removedDeductionItemIds: {},
     scoreAdjustments: {},
     manualScoreOverrides: {},
+    submissionReceivedAt: {},
+    unsampledPasses: {},
+    sampledPassItemIds: {},
   };
+}
+
+/**
+ * FAQ-02: only a student's last submission counts. Returns the submissions of
+ * a lab that a later submission of the same student replaced. Receipt order
+ * is insertion order (submissions are created one at a time under the store
+ * lock, and UUID keys keep that order). Items whose submission is not stored
+ * (seeded fixtures, queue-only jobs) are never treated as replaced.
+ */
+function supersededSubmissionIds(
+  state: DataStoreState,
+  labId: string
+): Set<string> {
+  const latest = new Map<string, string>();
+  const all: string[] = [];
+  for (const submission of Object.values(state.submissions)) {
+    if (submission.labId !== labId) continue;
+    latest.set(submission.studentAnonymousId, submission.submissionId);
+    all.push(submission.submissionId);
+  }
+  const counted = new Set(latest.values());
+  return new Set(all.filter((id) => !counted.has(id)));
+}
+
+function isSuperseded(state: DataStoreState, submissionId: string): boolean {
+  const submission = state.submissions[submissionId];
+  if (!submission) return false;
+  return supersededSubmissionIds(state, submission.labId).has(submissionId);
+}
+
+/** The TA-configured deduction of a constraint (fallback when the lab no longer lists it). */
+function constraintDeduction(
+  constraints: Lab['constraints'],
+  constraintId: string,
+  fallback: number
+): number {
+  const constraint = constraints.find((c) => c.id === constraintId);
+  return typeof constraint?.deduction === 'number'
+    ? constraint.deduction
+    : fallback;
 }
 
 function computeSubmissionMarkFromState(
@@ -119,11 +189,18 @@ function computeSubmissionMarkFromState(
       item.verdict === 'violation'
   );
 
+  // FAQ-11: the deduction always comes from the lab's constraint, never from
+  // the item, so a TA override (unsure/pass -> violation) deducts the full amount.
+  const constraints = state.labs[submission.labId]?.constraints ?? [];
   const deductions: DeductionItem[] = violationItems.map((item) => ({
     reviewItemId: item.id,
     constraintId: item.constraintId,
     constraintDescription: item.constraintDescription,
-    deduction: item.suggestedDeduction,
+    deduction: constraintDeduction(
+      constraints,
+      item.constraintId,
+      item.suggestedDeduction
+    ),
     evidence: structuredClone(item.evidence),
     reason:
       item.reviewDecision?.decision === 'override'
@@ -185,13 +262,22 @@ function applyPassVerdict(
     currentSampledItemId: null,
   };
 
+  if (!state.unsampledPasses) state.unsampledPasses = {};
+  if (!state.sampledPassItemIds) state.sampledPassItemIds = {};
+  const pool = state.unsampledPasses;
+  const samples = state.sampledPassItemIds;
+  const takeSample = () => {
+    state.reviewItems[item.id] = structuredClone(item);
+    samples[item.id] = true;
+    window.currentSampledItemId = item.id;
+  };
+
   const indexInWindow = window.totalPasses % 10;
   window.totalPasses += 1;
 
   let sampled = false;
   if (indexInWindow === 0) {
-    state.reviewItems[item.id] = structuredClone(item);
-    window.currentSampledItemId = item.id;
+    takeSample();
     sampled = true;
   } else {
     const probability = 1 / (indexInWindow + 1);
@@ -199,20 +285,114 @@ function applyPassVerdict(
       const prevId = window.currentSampledItemId;
       const prevItem = prevId ? state.reviewItems[prevId] : undefined;
       if (!prevItem) {
-        state.reviewItems[item.id] = structuredClone(item);
-        window.currentSampledItemId = item.id;
+        takeSample();
         sampled = true;
       } else if (prevItem.status === 'pending') {
+        // The replaced sample goes back to the pool (FAQ-10 top-up).
         delete state.reviewItems[prevId!];
-        state.reviewItems[item.id] = structuredClone(item);
-        window.currentSampledItemId = item.id;
+        delete samples[prevId!];
+        pool[prevId!] = prevItem;
+        takeSample();
         sampled = true;
       }
     }
   }
+  if (!sampled) pool[item.id] = structuredClone(item);
 
   state.passSamplingWindows[item.labId] = window;
   return sampled;
+}
+
+/**
+ * FAQ-10: at least ceil(10%) of the pass verdicts of counted submissions are
+ * in the queue. The window sampler above guarantees it while every
+ * submission counts; when a student resubmits, the samples of the replaced
+ * submission stop counting, so random passes of counted submissions are
+ * moved from the pool into the queue until the quota is met again.
+ */
+function topUpPassSamples(
+  state: DataStoreState,
+  labId: string,
+  rng: () => number
+): void {
+  const superseded = supersededSubmissionIds(state, labId);
+  const samples = state.sampledPassItemIds ?? {};
+  const pool = state.unsampledPasses ?? {};
+  const counts = (i: StoredReviewQueueItem) =>
+    i.labId === labId && !superseded.has(i.submissionId);
+  const sampledNow = Object.keys(samples).filter((id) => {
+    const queued = state.reviewItems[id];
+    return queued !== undefined && counts(queued);
+  }).length;
+  const candidates = Object.values(pool).filter(counts);
+  const need = Math.ceil((sampledNow + candidates.length) * 0.1);
+  let have = sampledNow;
+  while (have < need && candidates.length > 0) {
+    const pick = Math.min(
+      candidates.length - 1,
+      Math.floor(rng() * candidates.length)
+    );
+    const [chosen] = candidates.splice(pick, 1);
+    delete pool[chosen.id];
+    if (!state.reviewItems[chosen.id]) {
+      state.reviewItems[chosen.id] = structuredClone(chosen);
+      if (!state.sampledPassItemIds) state.sampledPassItemIds = {};
+      state.sampledPassItemIds[chosen.id] = true;
+      have += 1;
+    }
+  }
+}
+
+/** FAQ-03/FAQ-12: true when the lab has no deadline or it has passed. */
+export function deadlinePassed(lab: Pick<Lab, 'dueAt'>, now = Date.now()) {
+  if (!lab.dueAt) return true;
+  const due = Date.parse(lab.dueAt);
+  return !Number.isFinite(due) || now >= due;
+}
+
+function publishedMarkFromState(
+  state: DataStoreState,
+  submissionId: string,
+  supersededByLab: Map<string, Set<string>>
+): PublishedMarkSummary | NotCountedMarkSummary | null {
+  const submission = state.submissions[submissionId];
+  if (!submission) return null;
+  const lab = state.labs[submission.labId];
+  if (!lab || lab.status !== 'published') return null;
+
+  let superseded = supersededByLab.get(lab.id);
+  if (!superseded) {
+    superseded = supersededSubmissionIds(state, lab.id);
+    supersededByLab.set(lab.id, superseded);
+  }
+  // FAQ-02: an earlier submission is not marked; only the last one is.
+  if (superseded.has(submissionId)) {
+    return {
+      published: true,
+      publishedAt: lab.publishedAt ?? null,
+      counted: false,
+    };
+  }
+
+  const mark = computeSubmissionMarkFromState(state, submission);
+  const appeals = Object.values(state.appeals ?? {}).filter(
+    (a) => a.submissionId === submissionId
+  );
+  const scoreAdjustments = Object.values(state.scoreAdjustments ?? {}).filter(
+    (adj) => adj.submissionId === submissionId
+  );
+
+  return structuredClone({
+    published: true as const,
+    publishedAt: lab.publishedAt ?? null,
+    counted: true as const,
+    score: mark.score,
+    baseScore: mark.baseScore,
+    isAccepted: mark.isAccepted,
+    deductions: mark.deductions,
+    appeals,
+    scoreAdjustments,
+  });
 }
 
 /**
@@ -267,6 +447,15 @@ export class DataStore {
     return structuredClone(this.readState().accounts[token] ?? null);
   }
 
+  /** Revokes a bearer token; returns false when it did not exist. */
+  removeAccount(token: string): boolean {
+    return this.updateState((state) => {
+      if (!state.accounts[token]) return { result: false, changed: false };
+      delete state.accounts[token];
+      return { result: true, changed: true };
+    });
+  }
+
   createLab(lab: Lab): Lab {
     return this.updateState((state) => {
       if (state.labs[lab.id]) {
@@ -286,7 +475,11 @@ export class DataStore {
     return structuredClone(labs.filter((lab) => lab.classId === classId));
   }
 
-  createSubmission(job: SubmissionJob): string {
+  /** `receivedAt` is the server's receipt time (FAQ-03), default now. */
+  createSubmission(
+    job: SubmissionJob,
+    receivedAt: string = new Date().toISOString()
+  ): string {
     return this.updateState((state) => {
       if (state.submissions[job.submissionId]) {
         throw new Error(`Submission '${job.submissionId}' already exists.`);
@@ -296,8 +489,31 @@ export class DataStore {
         status: 'queued',
         result: null,
       };
+      if (!state.submissionReceivedAt) state.submissionReceivedAt = {};
+      state.submissionReceivedAt[job.submissionId] = receivedAt;
       return { result: job.submissionId, changed: true };
     });
+  }
+
+  getSubmissionReceivedAt(submissionId: string): string | null {
+    return this.readState().submissionReceivedAt?.[submissionId] ?? null;
+  }
+
+  getSubmissionReceivedAtMap(submissionIds: string[]): Map<string, string> {
+    const all = this.readState().submissionReceivedAt ?? {};
+    const out = new Map<string, string>();
+    for (const id of submissionIds) {
+      if (all[id]) out.set(id, all[id]);
+    }
+    return out;
+  }
+
+  /**
+   * FAQ-02: false when a later submission of the same student replaced this
+   * one (it is judged, but not reviewed or marked). Unknown ids count.
+   */
+  isCountedSubmission(submissionId: string): boolean {
+    return !isSuperseded(this.readState(), submissionId);
   }
 
   getSubmission(submissionId: string): StoredSubmission | null {
@@ -353,7 +569,8 @@ export class DataStore {
   completeSubmission(
     submissionId: string,
     result: SandboxExecutionResult,
-    items: { item: StoredReviewQueueItem; randomValue?: number }[]
+    items: { item: StoredReviewQueueItem; randomValue?: number }[],
+    rng: () => number = Math.random
   ): boolean {
     return this.updateState((state) => {
       const submission = state.submissions[submissionId];
@@ -372,6 +589,7 @@ export class DataStore {
       }
       submission.result = structuredClone(result);
       submission.status = 'completed';
+      topUpPassSamples(state, submission.labId, rng);
       return { result: true, changed: true };
     });
   }
@@ -392,6 +610,11 @@ export class DataStore {
     return structuredClone(this.readState().reviewItems[itemId] ?? null);
   }
 
+  /** FAQ-10: who changed this item's verdict, when, from what to what. */
+  getReviewDecisionLog(itemId: string): ReviewDecisionLogEntry[] {
+    return structuredClone(this.readState().reviewDecisionLog?.[itemId] ?? []);
+  }
+
   getReviewQueue(
     labId: string,
     filters: ReviewQueueFilters = {}
@@ -410,9 +633,13 @@ export class DataStore {
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
       throw new RangeError('limit must be an integer between 1 and 100.');
     }
-    const filtered = Object.values(this.readState().reviewItems).filter(
+    const state = this.readState();
+    // FAQ-02: the queue shows each student's last submission only.
+    const superseded = supersededSubmissionIds(state, labId);
+    const filtered = Object.values(state.reviewItems).filter(
       (item) =>
         item.labId === labId &&
+        !superseded.has(item.submissionId) &&
         (status === 'all' || item.status === status) &&
         (verdict === 'all' || item.verdict === verdict)
     );
@@ -446,6 +673,7 @@ export class DataStore {
       if (item.status === 'reviewed' && item.verdict !== 'unsure') {
         throw new Error(`Review item '${itemId}' is already reviewed.`);
       }
+      const previousVerdict = item.verdict;
       if (decision?.decision === 'override') {
         item.verdict = decision.newVerdict;
         item.unsureReason =
@@ -453,11 +681,51 @@ export class DataStore {
             ? (item.unsureReason ?? 'model_unsure')
             : null;
         if (decision.newVerdict === 'pass') item.evidence = [];
+        // FAQ-09: a TA's violation rests on the lines the TA pointed to,
+        // quoted from the stored code rather than from the model's guess.
+        if (
+          decision.newVerdict === 'violation' &&
+          decision.evidenceLines?.length
+        ) {
+          const lines = splitSourceLines(
+            state.submissions[item.submissionId]?.sourceCode ?? ''
+          );
+          item.evidence = decision.evidenceLines.map((line) => ({
+            line,
+            text: lines[line - 1] ?? '',
+          }));
+        }
+        // Keep the queue's suggested deduction in step with the new verdict (FAQ-11).
+        item.suggestedDeduction =
+          decision.newVerdict === 'violation'
+            ? constraintDeduction(
+                state.labs[item.labId]?.constraints ?? [],
+                item.constraintId,
+                item.suggestedDeduction
+              )
+            : 0;
       }
       if (decision) item.reviewDecision = structuredClone(decision);
       item.status = 'reviewed';
       item.reviewedBy = reviewedBy;
       item.reviewedAt = new Date().toISOString();
+      // FAQ-10: keep every decision, including a confirmed `unsure` that the
+      // TA resolves later, with the verdict before and after.
+      const entry: ReviewDecisionLogEntry = {
+        decidedBy: reviewedBy,
+        decidedAt: item.reviewedAt,
+        decision: decision?.decision ?? 'confirm',
+        previousVerdict,
+        newVerdict: item.verdict,
+        ...(decision?.decision === 'override' && decision.reason !== undefined
+          ? { reason: decision.reason }
+          : {}),
+        ...(decision?.decision === 'override' && decision.evidenceLines
+          ? { evidenceLines: [...decision.evidenceLines] }
+          : {}),
+      };
+      if (!state.reviewDecisionLog) state.reviewDecisionLog = {};
+      (state.reviewDecisionLog[itemId] ??= []).push(entry);
       return { result: structuredClone(item), changed: true };
     });
   }
@@ -468,22 +736,40 @@ export class DataStore {
    * pass/violation), and submissions whose judging has not completed.
    */
   private countUnresolved(state: DataStoreState, labId: string): number {
+    // FAQ-02: replaced submissions are neither reviewed nor marked, so they
+    // do not hold up Publish.
+    const superseded = supersededSubmissionIds(state, labId);
     const items = Object.values(state.reviewItems).filter(
       (item) =>
         item.labId === labId &&
+        !superseded.has(item.submissionId) &&
         (item.status === 'pending' || item.verdict === 'unsure')
     ).length;
     const submissions = Object.values(state.submissions).filter(
       (submission) =>
-        submission.labId === labId && submission.status !== 'completed'
+        submission.labId === labId &&
+        !superseded.has(submission.submissionId) &&
+        submission.status !== 'completed'
     ).length;
     return items + submissions;
   }
 
   /** Reports readiness only; this method does not publish marks. */
   getPublishStatus(labId: string): PublishStatus {
-    const unreviewedCount = this.countUnresolved(this.readState(), labId);
-    return { canPublish: unreviewedCount === 0, unreviewedCount };
+    const state = this.readState();
+    const unreviewedCount = this.countUnresolved(state, labId);
+    const lab = state.labs[labId];
+    if (!lab?.dueAt) {
+      return { canPublish: unreviewedCount === 0, unreviewedCount };
+    }
+    // FAQ-12: Publish needs the deadline passed and an empty queue.
+    const beforeDeadline = !deadlinePassed(lab);
+    return {
+      canPublish: unreviewedCount === 0 && !beforeDeadline,
+      unreviewedCount,
+      dueAt: lab.dueAt,
+      ...(beforeDeadline ? { reasons: ['deadline-not-reached'] } : {}),
+    };
   }
 
   /** Called only after an explicit, authorized publish request. */
@@ -491,6 +777,9 @@ export class DataStore {
     return this.updateState((state) => {
       const lab = state.labs[labId];
       if (!lab) throw new Error(`Lab '${labId}' not found.`);
+      if (lab.status !== 'published' && !deadlinePassed(lab)) {
+        throw new Error(`Lab '${labId}' is still before its deadline.`);
+      }
       if (this.countUnresolved(state, labId) > 0) {
         throw new Error(`Lab '${labId}' still has unreviewed items.`);
       }
@@ -520,31 +809,30 @@ export class DataStore {
     return structuredClone(submissions);
   }
 
-  getPublishedMarkSummary(submissionId: string): PublishedMarkSummary | null {
+  getPublishedMarkSummary(
+    submissionId: string
+  ): PublishedMarkSummary | NotCountedMarkSummary | null {
+    return (
+      this.getPublishedMarkSummaries([submissionId]).get(submissionId) ?? null
+    );
+  }
+
+  /** One store read for a whole submission list (the list page used to read it once per row). */
+  getPublishedMarkSummaries(
+    submissionIds: string[]
+  ): Map<string, PublishedMarkSummary | NotCountedMarkSummary> {
     const state = this.readState();
-    const submission = state.submissions[submissionId];
-    if (!submission) return null;
-    const lab = state.labs[submission.labId];
-    if (!lab || lab.status !== 'published') return null;
-
-    const mark = computeSubmissionMarkFromState(state, submission);
-    const appeals = Object.values(state.appeals ?? {}).filter(
-      (a) => a.submissionId === submissionId
-    );
-    const scoreAdjustments = Object.values(state.scoreAdjustments ?? {}).filter(
-      (adj) => adj.submissionId === submissionId
-    );
-
-    return structuredClone({
-      published: true,
-      publishedAt: lab.publishedAt ?? null,
-      score: mark.score,
-      baseScore: mark.baseScore,
-      isAccepted: mark.isAccepted,
-      deductions: mark.deductions,
-      appeals,
-      scoreAdjustments,
-    });
+    const out = new Map<string, PublishedMarkSummary | NotCountedMarkSummary>();
+    const supersededByLab = new Map<string, Set<string>>();
+    for (const submissionId of submissionIds) {
+      const summary = publishedMarkFromState(
+        state,
+        submissionId,
+        supersededByLab
+      );
+      if (summary) out.set(submissionId, summary);
+    }
+    return out;
   }
 
   createAppeal(input: {
@@ -612,6 +900,11 @@ export class DataStore {
       const submission = state.submissions[appeal.submissionId];
       if (!submission) {
         throw new Error(`Submission '${appeal.submissionId}' not found.`);
+      }
+      if (isSuperseded(state, submission.submissionId)) {
+        throw new Error(
+          `Submission '${submission.submissionId}' is not counted.`
+        );
       }
 
       const oldScore = computeSubmissionMarkFromState(state, submission).score;
@@ -686,6 +979,9 @@ export class DataStore {
       if (!submission || submission.labId !== labId) {
         throw new Error(`Submission '${submissionId}' not found in this lab.`);
       }
+      if (isSuperseded(state, submissionId)) {
+        throw new Error(`Submission '${submissionId}' is not counted.`);
+      }
 
       const oldScore = computeSubmissionMarkFromState(state, submission).score;
       const now = new Date().toISOString();
@@ -726,6 +1022,7 @@ export class DataStore {
       const mark: PublishedMarkSummary = {
         published: true,
         publishedAt: lab.publishedAt ?? null,
+        counted: true,
         score: computed.score,
         baseScore: computed.baseScore,
         isAccepted: computed.isAccepted,

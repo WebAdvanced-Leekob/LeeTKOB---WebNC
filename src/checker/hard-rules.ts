@@ -97,9 +97,52 @@ export function isBanListConstraint(constraint: ConstraintDefinition): boolean {
 }
 
 /**
+ * Library functions a description may name without backticks or `std::`
+ * (e.g. "Không dùng sort"). Only names that are rarely ordinary words or
+ * variable names are listed; containers such as `vector` or `string` must be
+ * written in backticks or with `std::`.
+ */
+const KNOWN_LIBRARY_FUNCTIONS = new Set([
+  'sort',
+  'stable_sort',
+  'partial_sort',
+  'nth_element',
+  'qsort',
+  'bsearch',
+  'reverse',
+  'rotate',
+  'next_permutation',
+  'prev_permutation',
+  'max_element',
+  'min_element',
+  'accumulate',
+  'lower_bound',
+  'upper_bound',
+  'binary_search',
+  'equal_range',
+  '__gcd',
+  'gcd',
+  'lcm',
+  'strrev',
+  'strlen',
+  'strcpy',
+  'strcat',
+  'strcmp',
+  'memcpy',
+  'priority_queue',
+  'unordered_map',
+  'unordered_set',
+  'multiset',
+  'multimap',
+]);
+
+/**
  * Extracts banned identifiers enclosed in backticks from constraint description.
- * If no backticks are found, falls back to parsing identifiers from common phrases
- * such as "Do not call std::sort" or "Do not use qsort".
+ * Without backticks it only takes tokens that are unmistakably C++ symbols:
+ * qualified names (`std::sort`), call-shaped words (`sort()`), and known
+ * library function names as whole words. Free text (English or Vietnamese)
+ * is never turned into identifiers, so "Không dùng hàm sort của thư viện"
+ * bans `sort` only, not fragments such as `a` or `n`.
  */
 export function extractBannedIdentifiers(description: string): string[] {
   const matches = description.matchAll(/`([^`]+)`/g);
@@ -113,39 +156,25 @@ export function extractBannedIdentifiers(description: string): string[] {
     return identifiers;
   }
 
-  // Fallback: If no backticks are found, extract C++ identifiers or scoped identifiers
-  const words =
-    description.match(/(?:std::[a-zA-Z0-9_:]+|[a-zA-Z_][a-zA-Z0-9_]*)/g) || [];
-  const stopWords = new Set([
-    'do',
-    'not',
-    'use',
-    'call',
-    'ban',
-    'banned',
-    'a',
-    'the',
-    'function',
-    'functions',
-    'library',
-    'or',
-    'and',
-    'method',
-    'methods',
-    'loop',
-    'loops',
-    'statement',
-    'statements',
-    'must',
-    'should',
-    'any',
-  ]);
-  for (const word of words) {
-    if (!stopWords.has(word.toLowerCase())) {
-      identifiers.push(word);
-    }
+  const found = new Set<string>();
+  // 1. Qualified names such as std::sort or std::ranges::sort; they are then
+  // blanked out so their last part is not counted again as a bare name.
+  const qualified = /(?<![\p{L}\p{N}_])[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)+/gu;
+  for (const m of description.matchAll(qualified)) {
+    found.add(m[0].replace(/\s+/g, ''));
   }
-  return identifiers;
+  const rest = description.replace(qualified, ' ');
+  // Words are split on anything that is not a letter, digit or '_', with
+  // Unicode letters, so a Vietnamese word stays one (non-identifier) token.
+  for (const word of rest.split(/[^\p{L}\p{N}_]+/u)) {
+    // 2. Known library functions named as whole words.
+    if (KNOWN_LIBRARY_FUNCTIONS.has(word)) found.add(word);
+  }
+  // 3. Call-shaped ASCII words written like code, e.g. qsort() (no space before the paren).
+  for (const m of rest.matchAll(/(?<![\p{L}\p{N}_])([A-Za-z_]\w*)\(/gu)) {
+    found.add(m[1]);
+  }
+  return [...found];
 }
 
 /**
@@ -649,21 +678,35 @@ export function checkHardRules(
     }
 
     const bannedIdentifiers = extractBannedIdentifiers(constraint.description);
-    const identifiersToCheck =
-      bannedIdentifiers.length > 0
-        ? bannedIdentifiers
-        : [constraint.description];
+    // No identifiable symbol: a hard rule cannot decide, so hand it to the model
+    // (and from there to the TA) instead of guessing pass or violation.
+    if (bannedIdentifiers.length === 0) {
+      return {
+        constraintId: constraint.id,
+        verdict: 'unsure',
+        evidence: [],
+        suggestedDeduction: 0,
+        unsureReason: 'model_unsure',
+        decidedBy: 'llm',
+      };
+    }
 
     const allEvidence: EvidenceLine[] = [];
+    const reportedLines = new Set<number>();
 
-    for (const identifier of identifiersToCheck) {
+    for (const identifier of bannedIdentifiers) {
       const evidence = findSyntaxAwareViolations(
         rawLines,
         tokens,
         userFunctions,
         identifier
       );
-      allEvidence.push(...evidence);
+      for (const line of evidence) {
+        // One evidence entry per line even when two banned names share it.
+        if (reportedLines.has(line.line)) continue;
+        reportedLines.add(line.line);
+        allEvidence.push(line);
+      }
     }
 
     if (allEvidence.length > 0) {

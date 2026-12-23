@@ -43,11 +43,13 @@
       ? await res.json()
       : await res.text();
     if (!res.ok) {
-      const detail =
-        (payload && typeof payload === 'object' && payload.detail) ||
-        (payload && typeof payload === 'object' && payload.title) ||
-        `HTTP ${res.status}`;
-      throw new Error(detail);
+      const problem = payload && typeof payload === 'object' ? payload : {};
+      const detail = problem.detail || problem.title || `HTTP ${res.status}`;
+      // Show the RFC 9457 type too (e.g. 409 lab-not-published), so a refusal
+      // can be matched with the error the contract names.
+      const slug =
+        typeof problem.type === 'string' ? problem.type.split('/').pop() : '';
+      throw new Error(`${detail} [${res.status}${slug ? ` ${slug}` : ''}]`);
     }
     return payload;
   }
@@ -90,6 +92,14 @@
     $('constraintsContainer').appendChild(row);
   }
 
+  function dueAtText(lab) {
+    if (!lab || !lab.dueAt)
+      return 'Không đặt hạn nộp (nhận bài tới khi Publish)';
+    const due = new Date(lab.dueAt);
+    const passed = Date.now() >= due.getTime();
+    return `Hạn nộp: ${due.toLocaleString()}${passed ? ' (đã hết hạn)' : ''}`;
+  }
+
   function renderLabOptions() {
     const sel = $('labSelect');
     sel.innerHTML = '';
@@ -108,7 +118,7 @@
     sel.value = state.activeLabId;
     const active = state.labs.find((l) => l.id === state.activeLabId);
     $('labStatusSummary').innerHTML = active
-      ? `Lab ID: <code>${active.id}</code> · <span class="badge badge-${active.status || 'draft'}">${active.status || 'draft'}</span>`
+      ? `Lab ID: <code>${escapeHtml(active.id)}</code> · <span class="badge badge-${escapeHtml(active.status || 'draft')}">${escapeHtml(active.status || 'draft')}</span> · ${escapeHtml(dueAtText(active))}`
       : 'Chưa có lab nào trong lớp này.';
   }
 
@@ -133,10 +143,12 @@
     list.innerHTML = '';
     if (!lab) {
       $('studentLabTitle').textContent = 'Chọn một Lab';
+      $('studentLabDueAt').textContent = '';
       $('studentLabStatement').textContent = '';
       return;
     }
     $('studentLabTitle').textContent = lab.title;
+    $('studentLabDueAt').textContent = dueAtText(lab);
     $('studentLabStatement').textContent = lab.statement || '(Không có đề bài)';
     for (const c of lab.constraints || []) {
       const li = document.createElement('li');
@@ -145,20 +157,38 @@
     }
   }
 
+  // FAQ-02: the overall judge verdict and each test's verdict, never test data.
+  function judgeSummaryHtml(r) {
+    if (r.totalTests === undefined) return '';
+    const verdict = r.judgeVerdict
+      ? `<span class="badge badge-judge-${escapeHtml(r.judgeVerdict)}">${escapeHtml(r.judgeVerdict)}</span>`
+      : '';
+    const chips = (r.testResults || [])
+      .map((t) => {
+        const skipped = t.judgeVerdict === 'SKIPPED';
+        const title = skipped
+          ? 'không chạy: đã dừng ở test trước'
+          : t.judgeVerdict;
+        return `<span class="test-chip test-chip-${escapeHtml(t.judgeVerdict)}" title="Test ${escapeHtml(t.test)}: ${escapeHtml(title)}">#${escapeHtml(t.test)} ${skipped ? '—' : escapeHtml(t.judgeVerdict)}</span>`;
+      })
+      .join('');
+    return `
+      <div class="inline-row">${verdict}<span class="muted">${escapeHtml(r.passedTests)}/${escapeHtml(r.totalTests)} test đúng</span></div>
+      ${chips ? `<div class="inline-row">${chips}</div>` : ''}
+      ${r.judgeVerdict === 'CE' && r.compileOutput ? `<pre class="compile-output">${escapeHtml(r.compileOutput)}</pre>` : ''}
+    `;
+  }
+
   function renderLiveSnapshot(snap, transportLabel) {
     $('liveStatusCard').classList.remove('hidden');
     $('liveTransportBadge').textContent = transportLabel;
     const body = $('liveStatusBody');
-    const tests =
-      snap.totalTests !== undefined
-        ? `${snap.passedTests}/${snap.totalTests} tests passed (compile: ${snap.compileSuccess ? 'OK' : 'FAIL'})`
-        : 'Đang chờ sandbox xử lý...';
     body.innerHTML = `
       <div class="inline-row">
-        <span>Submission: <code>${snap.submissionId}</code></span>
-        <span class="badge badge-${snap.status}">${snap.status}</span>
+        <span>Submission: <code>${escapeHtml(snap.submissionId)}</code></span>
+        <span class="badge badge-${escapeHtml(snap.status)}">${escapeHtml(snap.status)}</span>
       </div>
-      <p class="muted">${tests}</p>
+      ${snap.totalTests !== undefined ? judgeSummaryHtml(snap) : '<p class="muted">Đang chờ sandbox xử lý...</p>'}
     `;
   }
 
@@ -240,18 +270,21 @@
         '<p class="muted">Bạn chưa nộp bài nào cho lab này.</p>';
       return;
     }
+    const counted = items.find((s) => s.counted);
+    if (counted && !$('appealSubmissionId').value) {
+      $('appealSubmissionId').value = counted.submissionId;
+    }
 
     for (const sub of items) {
       const card = document.createElement('div');
       card.className = 'item-card stack-sm';
-      const testInfo =
-        sub.totalTests !== undefined
-          ? `${sub.passedTests}/${sub.totalTests} tests (${sub.compileSuccess ? 'Biên dịch OK' : 'Lỗi biên dịch'})`
-          : 'Đang chờ chấm';
 
       let publishedHtml =
         '<p class="muted">Kết quả soát ràng buộc sẽ hiển thị sau khi TA Publish (FAQ-08).</p>';
-      if (sub.published) {
+      if (sub.published && sub.counted === false) {
+        publishedHtml =
+          '<p class="muted">Bài này không được chấm điểm: bạn đã nộp một bài sau nó (FAQ-02).</p>';
+      } else if (sub.published) {
         const deductionsHtml =
           (sub.deductions || []).length === 0
             ? '<p class="muted">Không có khoản trừ.</p>'
@@ -299,15 +332,30 @@
         `;
       }
 
+      const countedBadge = sub.counted
+        ? '<span class="badge badge-published">bài được tính</span>'
+        : '<span class="badge">không được tính</span>';
       card.innerHTML = `
         <div class="inline-row">
-          <code>${sub.submissionId}</code>
-          <span class="badge badge-${sub.status}">${sub.status}</span>
-          <span class="muted">${testInfo}</span>
+          <code>${escapeHtml(sub.submissionId)}</code>
+          <span class="badge badge-${escapeHtml(sub.status)}">${escapeHtml(sub.status)}</span>
+          ${countedBadge}
+          ${sub.receivedAt ? `<span class="muted">nhận lúc ${escapeHtml(new Date(sub.receivedAt).toLocaleString())}</span>` : ''}
+          <button type="button" class="btn btn-secondary btn-sm" data-appeal-prefill="${escapeHtml(sub.submissionId)}">Khiếu nại bài này</button>
         </div>
+        ${sub.totalTests !== undefined ? judgeSummaryHtml(sub) : '<p class="muted">Đang chờ chấm</p>'}
         ${publishedHtml}
       `;
 
+      card
+        .querySelector('[data-appeal-prefill]')
+        .addEventListener('click', () => {
+          $('appealSubmissionId').value = sub.submissionId;
+          const first = (sub.deductions || []).find((d) => !d.removed);
+          $('appealReviewItemId').value = first ? first.reviewItemId : '';
+          $('appealReason').focus();
+          $('studentAppealForm').scrollIntoView({ behavior: 'smooth' });
+        });
       card.querySelectorAll('[data-appeal-btn]').forEach((btn) => {
         btn.addEventListener('click', async () => {
           const reviewItemId = btn.getAttribute('data-appeal-btn');
@@ -336,6 +384,31 @@
     }
   }
 
+  // FAQ-09: show the whole code, numbered like the evidence lines. Lines the
+  // checker flagged are highlighted but not pre-ticked: the TA points to them.
+  async function renderCodePanel(panel, base, item, selectable) {
+    const src = await api(
+      `${base}/submissions/${encodeURIComponent(item.submissionId)}/source`
+    );
+    const flagged = new Set((item.evidence || []).map((e) => e.line));
+    const rows = src.lines
+      .map((l) => {
+        const box =
+          selectable && l.text.trim()
+            ? `<input type="checkbox" data-line="${l.line}" />`
+            : selectable
+              ? '<input type="checkbox" disabled />'
+              : '';
+        return `<label class="code-line${flagged.has(l.line) ? ' code-line-flagged' : ''}">${box}<span class="code-ln">${l.line}</span><code>${escapeHtml(l.text) || ' '}</code></label>`;
+      })
+      .join('');
+    panel.innerHTML = `
+      <div class="muted">${src.lineCount} dòng.${flagged.size ? ' Nền vàng: dòng bộ soát đã đánh dấu.' : ''}${selectable ? ' Tick các dòng làm bằng chứng trước khi chọn Violation.' : ''}</div>
+      <div class="code-view">${rows}</div>
+    `;
+    panel.dataset.loaded = '1';
+  }
+
   async function loadQueueAndPublishStatus() {
     const queueBox = $('reviewQueueList');
     const pubBox = $('publishStatusBox');
@@ -347,7 +420,8 @@
 
     const base = `/api/v1/classes/${encodeURIComponent(state.classId)}/labs/${encodeURIComponent(state.activeLabId)}`;
     const pub = await api(`${base}/publish-status`);
-    pubBox.innerHTML = `Trạng thái Publish: <strong>${pub.canPublish ? 'Sẵn sàng Publish' : 'Chưa thể Publish'}</strong> · Số mục chưa xử lý: <strong>${pub.unreviewedCount}</strong>`;
+    const beforeDue = (pub.reasons || []).includes('deadline-not-reached');
+    pubBox.innerHTML = `Trạng thái Publish: <strong>${pub.canPublish ? 'Sẵn sàng Publish' : 'Chưa thể Publish'}</strong> · Số mục chưa xử lý: <strong>${escapeHtml(pub.unreviewedCount)}</strong>${pub.dueAt ? ` · Hạn nộp: ${escapeHtml(new Date(pub.dueAt).toLocaleString())}${beforeDue ? ' (chưa hết hạn, FAQ-12)' : ''}` : ''}`;
 
     const status = $('queueStatusFilter').value;
     const data = await api(`${base}/review-queue?status=${status}&limit=50`);
@@ -365,6 +439,8 @@
         .map((e) => `L${e.line}: ${e.text}`)
         .join(' | ');
       const canDecide = item.status === 'pending' || item.verdict === 'unsure';
+      // FAQ-09: an unsure verdict has no default; the TA picks pass or violation.
+      const canConfirm = canDecide && item.verdict !== 'unsure';
       card.innerHTML = `
         <div class="inline-row">
           <strong>${escapeHtml(item.constraintId)}</strong>
@@ -376,19 +452,58 @@
         <div>${escapeHtml(item.constraintDescription)} (trừ ${escapeHtml(item.suggestedDeduction)})</div>
         ${evidenceText ? `<div class="muted">Bằng chứng: <code>${escapeHtml(evidenceText)}</code></div>` : ''}
         ${item.unsureReason ? `<div class="muted">Nguyên nhân unsure: <code>${escapeHtml(item.unsureReason)}</code></div>` : ''}
+        <div class="inline-row">
+          <button class="btn btn-secondary btn-sm" data-code-toggle>Xem code</button>
+        </div>
+        <div class="stack-sm hidden" data-code-panel></div>
         ${
           canDecide
             ? `<div class="inline-row">
                 <button class="btn btn-success btn-sm" data-act="pass">Override: Pass</button>
                 <button class="btn btn-danger btn-sm" data-act="violation">Override: Violation</button>
-                <button class="btn btn-secondary btn-sm" data-act="confirm">Confirm</button>
+                ${canConfirm ? '<button class="btn btn-secondary btn-sm" data-act="confirm">Confirm</button>' : ''}
               </div>`
             : `<div class="muted">Đã duyệt bởi <code>${escapeHtml(item.reviewedBy)}</code> lúc ${escapeHtml(item.reviewedAt)}</div>`
         }
       `;
+      const panel = card.querySelector('[data-code-panel]');
+      const openCode = async () => {
+        if (!panel.dataset.loaded) {
+          await renderCodePanel(panel, base, item, canDecide);
+        }
+        panel.classList.remove('hidden');
+      };
+      card
+        .querySelector('[data-code-toggle]')
+        .addEventListener('click', async () => {
+          try {
+            if (panel.dataset.loaded && !panel.classList.contains('hidden')) {
+              panel.classList.add('hidden');
+              return;
+            }
+            await openCode();
+          } catch (err) {
+            showAlert(err.message, 'error');
+          }
+        });
       card.querySelectorAll('[data-act]').forEach((btn) => {
         btn.addEventListener('click', async () => {
           const act = btn.getAttribute('data-act');
+          const evidenceLines = [
+            ...panel.querySelectorAll('input[data-line]:checked'),
+          ].map((box) => Number(box.getAttribute('data-line')));
+          if (act === 'violation' && evidenceLines.length === 0) {
+            try {
+              await openCode();
+              showAlert(
+                'Chọn Violation phải tick ít nhất một dòng code làm bằng chứng (FAQ-09).',
+                'error'
+              );
+            } catch (err) {
+              showAlert(err.message, 'error');
+            }
+            return;
+          }
           const body =
             act === 'confirm'
               ? { decision: 'confirm' }
@@ -396,6 +511,7 @@
                   decision: 'override',
                   newVerdict: act,
                   reason: `TA set ${act} via web UI`,
+                  ...(act === 'violation' ? { evidenceLines } : {}),
                 };
           try {
             clearAlert();
@@ -577,6 +693,7 @@
         deduction: Number(row.querySelector('[data-field="deduction"]').value),
       }));
       const capRaw = $('labSpendingCap').value.trim();
+      const dueRaw = $('labDueAt').value;
       const lab = await api(
         `/api/v1/classes/${encodeURIComponent(state.classId)}/labs`,
         {
@@ -587,6 +704,7 @@
             testCases,
             constraints,
             ...(capRaw ? { spendingCapUsd: Number(capRaw) } : {}),
+            ...(dueRaw ? { dueAt: new Date(dueRaw).toISOString() } : {}),
           }),
         }
       );
@@ -595,6 +713,30 @@
       await loadLabs();
     } catch (err) {
       showAlert(err.message, 'error');
+    }
+  });
+
+  // C4: the appeal form works before Publish too, so a refused appeal (409
+  // lab-not-published, or 403 for someone else's submission) shows its error.
+  $('studentAppealForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const submissionId = $('appealSubmissionId').value.trim();
+    try {
+      clearAlert();
+      await api(
+        `/api/v1/submissions/${encodeURIComponent(submissionId)}/appeals`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            reviewItemId: $('appealReviewItemId').value.trim(),
+            reason: $('appealReason').value.trim(),
+          }),
+        }
+      );
+      showAlert('Đã gửi khiếu nại thành công.', 'success');
+      await loadStudentSubmissions();
+    } catch (err) {
+      showAlert(`Khiếu nại bị từ chối: ${err.message}`, 'error');
     }
   });
 

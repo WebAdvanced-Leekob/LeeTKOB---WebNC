@@ -10,6 +10,8 @@ export type {
   SubmissionJob,
   ExecutionStatus,
   SandboxExecutionResult,
+  TestRunResult,
+  TestRunStatus,
 } from './sandbox.types.js';
 
 // Member 2 - Hard Rules & LLM
@@ -35,4 +37,6 @@ export type {
   AuthUser,
   Lab,
   PublishStatus,
+  PublishedMarkSummary,
+  NotCountedMarkSummary,
 } from './review-queue.types.js';
