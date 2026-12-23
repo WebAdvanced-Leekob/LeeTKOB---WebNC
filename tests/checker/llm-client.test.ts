@@ -8,9 +8,11 @@ import {
   GEMINI_15_FLASH_PRICING,
   getModelPricingFromEnv,
   readCallLog,
+  resolveModelProvider,
 } from '../../src/checker/call-logger.js';
 import {
   callDeployApi,
+  callGeminiApi,
   evaluateSemanticWithLlm,
 } from '../../src/checker/llm-client.js';
 import type { ConstraintDefinition } from '../../src/types/constraint.types.js';
@@ -419,6 +421,76 @@ describe('LLM Client & Call Logger (Criterion 4 — 20 points)', () => {
       }
     });
 
+    it('lets an explicit MODEL_PROVIDER win over a leftover DEPLOY_API_KEY (A1)', () => {
+      expect(
+        resolveModelProvider({
+          MODEL_PROVIDER: 'gemini',
+          DEPLOY_API_KEY: 'paused-key',
+        } as NodeJS.ProcessEnv)
+      ).toBe('gemini');
+      expect(
+        resolveModelProvider({ DEPLOY_API_KEY: 'k' } as NodeJS.ProcessEnv)
+      ).toBe('deploy');
+      expect(resolveModelProvider({} as NodeJS.ProcessEnv)).toBe('gemini');
+      expect(
+        resolveModelProvider({ MODEL_PROVIDER: 'Deploy' } as NodeJS.ProcessEnv)
+      ).toBe('deploy');
+    });
+
+    it('prices with Gemini defaults when MODEL_PROVIDER=gemini even if DEPLOY_API_KEY is set (A1)', () => {
+      const saved = { ...process.env };
+      process.env.MODEL_PROVIDER = 'gemini';
+      process.env.DEPLOY_API_KEY = 'paused-key';
+      delete process.env.MODEL_PROMPT_PRICE_PER_M;
+      delete process.env.MODEL_COMPLETION_PRICE_PER_M;
+      delete process.env.MODEL_NAME;
+      try {
+        const pricing = getModelPricingFromEnv();
+        expect(pricing.costPerMillionPromptTokens).toBe(
+          GEMINI_15_FLASH_PRICING.costPerMillionPromptTokens
+        );
+      } finally {
+        process.env = saved;
+      }
+    });
+
+    it('enforces the global MODEL_TOTAL_CAP_USD across labs without calling the provider (A1)', async () => {
+      const saved = { ...process.env };
+      process.env.MODEL_TOTAL_CAP_USD = '0.05';
+      delete process.env.MODEL_SPENDING_CAP_USD;
+      delete process.env.LAB_COST_CAP_USD;
+      await appendCallLog(
+        {
+          labId: 'lab-spent-a',
+          requestId: 'global-cap-a',
+          model: 'gemini-3.5-flash-lite',
+          promptTokens: 1000,
+          completionTokens: 500,
+          totalTokens: 1500,
+          latencyMs: 100,
+          costUsd: 0.06,
+          sanitizedPrompt: 'prompt',
+          rawResponse: '{}',
+        },
+        testLogPath
+      );
+      const mockFetchFn = vi.fn();
+      try {
+        const verdicts = await evaluateSemanticWithLlm({
+          statement: 'Implement recursive merge sort.',
+          constraints: [semanticConstraint],
+          sourceCode: sampleStudentCode,
+          labId: 'another-lab',
+          callProvider: mockFetchFn,
+          logFilePath: testLogPath,
+        });
+        expect(verdicts[0].unsureReason).toBe('cost_cap_exceeded');
+        expect(mockFetchFn).not.toHaveBeenCalled();
+      } finally {
+        process.env = saved;
+      }
+    });
+
     it('should enforce MODEL_SPENDING_CAP_USD and return unsure (cost_cap_exceeded) without calling provider when cap is reached', async () => {
       const origCap = process.env.MODEL_SPENDING_CAP_USD;
       process.env.MODEL_SPENDING_CAP_USD = '0.05';
@@ -562,6 +634,37 @@ describe('LLM Client & Call Logger (Criterion 4 — 20 points)', () => {
       expect(verdicts).toHaveLength(1);
       expect(verdicts[0].verdict).toBe('unsure');
       expect(verdicts[0].unsureReason).toBe('evidence_mismatch');
+    });
+  });
+
+  describe('callGeminiApi', () => {
+    const originalFetch = globalThis.fetch;
+    afterEach(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    it('counts thinking tokens as billed output tokens (A1)', async () => {
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: '{"verdicts": []}' }] } }],
+          usageMetadata: {
+            promptTokenCount: 700,
+            candidatesTokenCount: 120,
+            thoughtsTokenCount: 300,
+          },
+        }),
+      }) as unknown as typeof fetch;
+
+      const result = await callGeminiApi(
+        'prompt',
+        'gemini-3.5-flash-lite',
+        'test-gemini-key'
+      );
+      expect(result.promptTokens).toBe(700);
+      expect(result.completionTokens).toBe(420);
     });
   });
 });

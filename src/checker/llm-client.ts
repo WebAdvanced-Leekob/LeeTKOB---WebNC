@@ -23,9 +23,11 @@ import type {
 import {
   appendCallLog,
   DEFAULT_CALL_LOG_PATH,
+  getGlobalSpendingCapUsdFromEnv,
   getModelPricingFromEnv,
   getSpendingCapUsdFromEnv,
   getTotalSpentUsd,
+  resolveModelProvider,
 } from './call-logger.js';
 import { validateModelOutput, withTimeout } from './guardrails.js';
 import { buildSanitizedPrompt } from './prompt-sanitizer.js';
@@ -254,13 +256,17 @@ export async function callGeminiApi(
     usageMetadata?: {
       promptTokenCount?: number;
       candidatesTokenCount?: number;
+      thoughtsTokenCount?: number;
     };
   };
 
   const rawOutput =
     data.candidates?.[0]?.content?.parts?.[0]?.text || '{"verdicts": []}';
   const promptTokens = data.usageMetadata?.promptTokenCount || 0;
-  const completionTokens = data.usageMetadata?.candidatesTokenCount || 0;
+  // Gemini bills thinking tokens as output tokens, so count them in the cost.
+  const completionTokens =
+    (data.usageMetadata?.candidatesTokenCount || 0) +
+    (data.usageMetadata?.thoughtsTokenCount || 0);
 
   return {
     requestId,
@@ -283,9 +289,7 @@ export async function callGeminiApi(
 export async function evaluateSemanticWithLlm(
   params: EvaluateSemanticParams
 ): Promise<ConstraintVerdict[]> {
-  const isDeployProvider =
-    process.env.MODEL_PROVIDER === 'deploy' ||
-    Boolean(process.env.DEPLOY_API_KEY);
+  const isDeployProvider = resolveModelProvider() === 'deploy';
 
   const defaultModel = isDeployProvider
     ? 'deepseek-ai/deepseek-v4.1-flash-1017'
@@ -336,23 +340,31 @@ export async function evaluateSemanticWithLlm(
       ? paramSpendingCapUsd
       : getSpendingCapUsdFromEnv();
 
-  if (spendingCapUsd !== null) {
-    const spentUsd = await getTotalSpentUsd(logFilePath, labId);
-    if (spentUsd >= spendingCapUsd) {
-      if (process.env.NODE_ENV !== 'test') {
-        console.warn(
-          `[LLM Client] Spending cap reached${labId ? ` for lab ${labId}` : ''} ($${spentUsd.toFixed(4)} >= $${spendingCapUsd.toFixed(2)}); returning unsure (cost_cap_exceeded).`
-        );
-      }
-      return semanticConstraints.map((c) => ({
-        constraintId: c.id,
-        verdict: 'unsure',
-        evidence: [],
-        suggestedDeduction: 0,
-        unsureReason: 'cost_cap_exceeded',
-        decidedBy: 'llm',
-      }));
+  // The global cap (all labs together, MODEL_SPENDING_CAP_USD) applies on top of the per-lab cap.
+  const globalCapUsd = getGlobalSpendingCapUsdFromEnv();
+  const labSpentUsd =
+    spendingCapUsd !== null ? await getTotalSpentUsd(logFilePath, labId) : 0;
+  const totalSpentUsd =
+    globalCapUsd !== null ? await getTotalSpentUsd(logFilePath) : 0;
+  const labCapHit = spendingCapUsd !== null && labSpentUsd >= spendingCapUsd;
+  const globalCapHit = globalCapUsd !== null && totalSpentUsd >= globalCapUsd;
+  if (labCapHit || globalCapHit) {
+    if (process.env.NODE_ENV !== 'test') {
+      const which = labCapHit
+        ? `Spending cap reached${labId ? ` for lab ${labId}` : ''} (${labSpentUsd.toFixed(4)} >= ${spendingCapUsd!.toFixed(2)} USD)`
+        : `Global spending cap reached (${totalSpentUsd.toFixed(4)} >= ${globalCapUsd!.toFixed(2)} USD)`;
+      console.warn(
+        `[LLM Client] ${which}; returning unsure (cost_cap_exceeded).`
+      );
     }
+    return semanticConstraints.map((c) => ({
+      constraintId: c.id,
+      verdict: 'unsure',
+      evidence: [],
+      suggestedDeduction: 0,
+      unsureReason: 'cost_cap_exceeded',
+      decidedBy: 'llm',
+    }));
   }
 
   // 2. Build sanitized prompt (comments and student info stripped)
@@ -365,10 +377,7 @@ export async function evaluateSemanticWithLlm(
   const providerFn =
     callProvider ||
     ((p, m) => {
-      const provider =
-        process.env.MODEL_PROVIDER ||
-        (process.env.DEPLOY_API_KEY ? 'deploy' : 'gemini');
-      if (provider === 'deploy') {
+      if (resolveModelProvider() === 'deploy') {
         return callDeployApi(p, m, apiKey);
       }
       return callGeminiApi(p, m, apiKey);

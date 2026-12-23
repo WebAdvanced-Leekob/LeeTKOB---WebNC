@@ -37,15 +37,27 @@ export const DEEPSEEK_V4_FLASH_PRICING: ModelPricing = {
   costPerMillionCompletionTokens: 0.28,
 };
 
+export type ModelProvider = 'deploy' | 'gemini';
+
+/**
+ * Picks the model provider. An explicit MODEL_PROVIDER always wins, so a
+ * leftover DEPLOY_API_KEY in .env cannot silently route calls (or pricing)
+ * back to a paused Deploy account; without it, a DEPLOY_API_KEY means Deploy.
+ */
+export function resolveModelProvider(
+  env: NodeJS.ProcessEnv = process.env
+): ModelProvider {
+  const explicit = (env.MODEL_PROVIDER ?? '').trim().toLowerCase();
+  if (explicit === 'deploy' || explicit === 'gemini') return explicit;
+  return env.DEPLOY_API_KEY ? 'deploy' : 'gemini';
+}
+
 /**
  * Resolves model pricing dynamically from environment variables,
  * falling back to DeepSeek V4.1 Flash or Gemini 1.5 Flash defaults based on provider.
  */
 export function getModelPricingFromEnv(): ModelPricing {
-  const isDeployProvider =
-    process.env.MODEL_PROVIDER === 'deploy' ||
-    Boolean(process.env.DEPLOY_API_KEY) ||
-    (process.env.MODEL_NAME ?? '').toLowerCase().includes('deepseek');
+  const isDeployProvider = resolveModelProvider() === 'deploy';
   const defaultPricing = isDeployProvider
     ? DEEPSEEK_V4_FLASH_PRICING
     : GEMINI_15_FLASH_PRICING;
@@ -75,6 +87,19 @@ export function getModelPricingFromEnv(): ModelPricing {
 export function getSpendingCapUsdFromEnv(): number | null {
   const raw =
     process.env.LAB_COST_CAP_USD || process.env.MODEL_SPENDING_CAP_USD;
+  if (!raw) return null;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  return parsed;
+}
+
+/**
+ * Global cap on total model spend across every lab (MODEL_TOTAL_CAP_USD).
+ * MODEL_SPENDING_CAP_USD keeps its existing meaning (per-lab cap fallback).
+ * Returns null if unset/invalid.
+ */
+export function getGlobalSpendingCapUsdFromEnv(): number | null {
+  const raw = process.env.MODEL_TOTAL_CAP_USD;
   if (!raw) return null;
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed <= 0) return null;

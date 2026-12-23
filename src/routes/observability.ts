@@ -6,6 +6,7 @@ import {
 } from 'express';
 import {
   DEFAULT_CALL_LOG_PATH,
+  getGlobalSpendingCapUsdFromEnv,
   getSpendingCapUsdFromEnv,
   getTotalSpentUsd,
 } from '../checker/call-logger.js';
@@ -87,7 +88,9 @@ observabilityRouter.get(
     const queueMetrics = defaultSubmissionQueue.getQueueMetrics();
     const callLogPath = process.env.CALL_LOG_PATH || DEFAULT_CALL_LOG_PATH;
     const totalSpendUsd = await getTotalSpentUsd(callLogPath);
-    const costCapUsd = getSpendingCapUsdFromEnv();
+    // Total spend across all labs is compared with the global cap (per-lab cap as fallback).
+    const costCapUsd =
+      getGlobalSpendingCapUsdFromEnv() ?? getSpendingCapUsdFromEnv();
     const summary = defaultObsStore.getSummary({
       queueDepth: queueMetrics.depth,
       oldestQueuedAgeMs: queueMetrics.oldestQueuedAgeMs,
