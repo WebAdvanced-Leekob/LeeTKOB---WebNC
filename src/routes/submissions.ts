@@ -40,6 +40,20 @@ submissionsRouter.post(
       return;
     }
 
+    // FAQ-12: marks are published once for the whole lab; a later submission
+    // would get a mark nobody reviewed, so the lab stops accepting code.
+    if (lab.status === 'published') {
+      sendProblemDetails(res, {
+        type: `${PROBLEM_BASE_URL}/lab-already-published`,
+        title: 'Lab Already Published',
+        status: 409,
+        detail:
+          'Marks for this lab are already published; new submissions are closed.',
+        instance: req.originalUrl,
+      });
+      return;
+    }
+
     const { sourceCode } = (req.body ?? {}) as { sourceCode?: unknown };
     if (typeof sourceCode !== 'string' || sourceCode.trim().length === 0) {
       badRequest(
