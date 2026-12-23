@@ -97,6 +97,28 @@
         <!-- Alert History -->
         <section class="card">
           <div class="section-head">
+            <h2>Last 30 minutes (per minute)</h2>
+          </div>
+          <div class="table-wrap">
+            <table class="logs-table">
+              <thead>
+                <tr>
+                  <th>Minute</th>
+                  <th>Requests</th>
+                  <th>5xx / 4xx</th>
+                  <th>Max queue depth</th>
+                  <th>Oldest unfinished job</th>
+                  <th>Judged</th>
+                  <th>Slowest submit → result</th>
+                </tr>
+              </thead>
+              <tbody id="seriesBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
             <h2>Alert History</h2>
             <span id="alertCountBadge" class="badge">0 fired</span>
           </div>

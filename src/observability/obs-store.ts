@@ -72,6 +72,18 @@ export interface AlertEvent {
   relatedId?: string;
 }
 
+/** Counters for one 10-second slice of time (the dashboard's time series). */
+export interface MetricBucket {
+  requests: number;
+  errors4xx: number;
+  errors5xx: number;
+  judged: number;
+  sloBreaches: number;
+  maxResultLatencyMs: number;
+  maxQueueDepth: number;
+  maxOldestUnfinishedAgeMs: number;
+}
+
 interface ObsStoreState {
   logs: StructuredLogEntry[];
   spans: TraceSpan[];
@@ -90,11 +102,20 @@ interface ObsStoreState {
     violation: number;
     unsure: number;
   };
+  /** Request counts since the store was created; never trimmed. */
+  httpTotals?: { requests: number; errors4xx: number; errors5xx: number };
+  /** Bucket start (epoch ms, as a string) -> counters, last hour only. */
+  metricBuckets?: Record<string, MetricBucket>;
 }
 
-const MAX_LOGS = 2000;
-const MAX_SPANS = 2000;
-const MAX_HTTP_EVENTS = 2000;
+// Room for the walkthrough's trace to survive a couple of 80-submission runs
+// (~6 spans and ~8 log lines each). Request metrics no longer depend on these
+// caps: they come from the counters and buckets below.
+const MAX_LOGS = 3000;
+const MAX_SPANS = 3000;
+const MAX_HTTP_EVENTS = 500;
+const BUCKET_MS = 10_000;
+const BUCKET_RETENTION_MS = 60 * 60 * 1000;
 const MAX_MODEL_EVENTS = 1000;
 const MAX_JUDGE_SAMPLES = 500;
 const MAX_ALERTS = 200;
@@ -165,6 +186,31 @@ function sanitizeMeta(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+function emptyBucket(): MetricBucket {
+  return {
+    requests: 0,
+    errors4xx: 0,
+    errors5xx: 0,
+    judged: 0,
+    sloBreaches: 0,
+    maxResultLatencyMs: 0,
+    maxQueueDepth: 0,
+    maxOldestUnfinishedAgeMs: 0,
+  };
+}
+
+/** The bucket a moment falls in; drops buckets older than an hour. */
+function bucketAt(state: ObsStoreState, timeMs: number): MetricBucket {
+  if (!state.metricBuckets) state.metricBuckets = {};
+  const buckets = state.metricBuckets;
+  const key = String(Math.floor(timeMs / BUCKET_MS) * BUCKET_MS);
+  const oldest = timeMs - BUCKET_RETENTION_MS;
+  for (const k of Object.keys(buckets)) {
+    if (Number(k) < oldest) delete buckets[k];
+  }
+  return (buckets[key] ??= emptyBucket());
+}
+
 function pushCapped<T>(list: T[], value: T, max: number): void {
   list.push(value);
   if (list.length > max) list.splice(0, list.length - max);
@@ -209,6 +255,8 @@ export function getSloJudgeLatencyMs(): number {
 export class ObservabilityStore {
   private readonly storagePath: string | undefined;
   private memoryState: ObsStoreState = createEmptyObsState();
+  /** HTTP events not written yet: one file write per flush, not per request. */
+  private pendingHttp: HttpMetricEvent[] = [];
 
   constructor(storagePath?: string) {
     this.storagePath =
@@ -291,15 +339,58 @@ export class ObservabilityStore {
     return fullSpan;
   }
 
+  /**
+   * Buffers one request in memory. Writing the whole store file on every
+   * request made each request pay a full JSON read/write; the buffer is
+   * written by flushMetrics() (API timer, every few seconds) and before a
+   * summary is read.
+   */
   recordHttpEvent(event: Omit<HttpMetricEvent, 'time'>): void {
-    const full: HttpMetricEvent = {
-      time: new Date().toISOString(),
-      ...event,
-    };
+    this.pendingHttp.push({ time: new Date().toISOString(), ...event });
+    if (this.pendingHttp.length >= 1000) this.flushMetrics();
+  }
+
+  /**
+   * Writes buffered requests into the counters, the 10-second buckets and
+   * the recent-request list, plus an optional queue sample, in one write.
+   */
+  flushMetrics(queueSample?: {
+    depth: number;
+    oldestUnfinishedAgeMs: number;
+  }): void {
+    const events = this.pendingHttp;
+    if (events.length === 0 && !queueSample) return;
+    this.pendingHttp = [];
     this.updateState((state) => {
-      state.httpEvents.push(full);
+      if (!state.httpTotals) {
+        state.httpTotals = { requests: 0, errors4xx: 0, errors5xx: 0 };
+      }
+      for (const e of events) {
+        const bucket = bucketAt(state, Date.parse(e.time));
+        bucket.requests += 1;
+        state.httpTotals.requests += 1;
+        if (e.status >= 500) {
+          bucket.errors5xx += 1;
+          state.httpTotals.errors5xx += 1;
+        } else if (e.status >= 400) {
+          bucket.errors4xx += 1;
+          state.httpTotals.errors4xx += 1;
+        }
+        state.httpEvents.push(e);
+      }
       if (state.httpEvents.length > MAX_HTTP_EVENTS) {
         state.httpEvents.splice(0, state.httpEvents.length - MAX_HTTP_EVENTS);
+      }
+      if (queueSample) {
+        const bucket = bucketAt(state, Date.now());
+        bucket.maxQueueDepth = Math.max(
+          bucket.maxQueueDepth,
+          queueSample.depth
+        );
+        bucket.maxOldestUnfinishedAgeMs = Math.max(
+          bucket.maxOldestUnfinishedAgeMs,
+          Math.round(queueSample.oldestUnfinishedAgeMs)
+        );
       }
       return { result: undefined, changed: true };
     });
@@ -343,6 +434,13 @@ export class ObservabilityStore {
       for (const v of verdicts) {
         state.verdictCounts[v] = (state.verdictCounts[v] ?? 0) + 1;
       }
+      const bucket = bucketAt(state, Date.now());
+      bucket.judged += 1;
+      bucket.maxResultLatencyMs = Math.max(
+        bucket.maxResultLatencyMs,
+        Math.round(latencyMs)
+      );
+      if (latencyMs > sloMs) bucket.sloBreaches += 1;
       if (latencyMs > sloMs) {
         const alert: AlertEvent = {
           id: randomUUID(),
@@ -553,17 +651,62 @@ export class ObservabilityStore {
     costCapUsd: number | null;
     totalSpendUsd: number;
   }) {
+    this.flushMetrics();
     const state = this.readState();
     const now = Date.now();
-    const oneMinuteAgo = now - 60_000;
-    const recentHttp = state.httpEvents.filter(
-      (e) => Date.parse(e.time) >= oneMinuteAgo
+    const buckets = Object.entries(state.metricBuckets ?? {}).map(
+      ([start, b]) => ({ start: Number(start), ...b })
     );
-    const totalHttp = state.httpEvents.length;
-    const errorHttp = state.httpEvents.filter((e) => e.status >= 400).length;
-    const serverErrorHttp = state.httpEvents.filter(
-      (e) => e.status >= 500
-    ).length;
+    const sumSince = (sinceMs: number) => {
+      const acc = { requests: 0, errors4xx: 0, errors5xx: 0 };
+      for (const b of buckets) {
+        // A bucket counts when it ends after `sinceMs`.
+        if (b.start + BUCKET_MS > sinceMs) {
+          acc.requests += b.requests;
+          acc.errors4xx += b.errors4xx;
+          acc.errors5xx += b.errors5xx;
+        }
+      }
+      return acc;
+    };
+    const lastMinute = sumSince(now - 60_000);
+    const last5m = sumSince(now - 5 * 60_000);
+    const totals = state.httpTotals ?? {
+      requests: state.httpEvents.length,
+      errors4xx: state.httpEvents.filter(
+        (e) => e.status >= 400 && e.status < 500
+      ).length,
+      errors5xx: state.httpEvents.filter((e) => e.status >= 500).length,
+    };
+    const pct = (part: number, whole: number) =>
+      whole === 0 ? 0 : Math.round((part / whole) * 10000) / 100;
+
+    // Per-minute series for the last 30 minutes (dashboard chart/table).
+    const minuteMs = 60_000;
+    const firstMinute = Math.floor(now / minuteMs) * minuteMs - 29 * minuteMs;
+    const series = Array.from({ length: 30 }, (_, i) => ({
+      minute: new Date(firstMinute + i * minuteMs).toISOString(),
+      ...emptyBucket(),
+    }));
+    for (const b of buckets) {
+      const index = Math.floor((b.start - firstMinute) / minuteMs);
+      const row = series[index];
+      if (!row) continue;
+      row.requests += b.requests;
+      row.errors4xx += b.errors4xx;
+      row.errors5xx += b.errors5xx;
+      row.judged += b.judged;
+      row.sloBreaches += b.sloBreaches;
+      row.maxResultLatencyMs = Math.max(
+        row.maxResultLatencyMs,
+        b.maxResultLatencyMs
+      );
+      row.maxQueueDepth = Math.max(row.maxQueueDepth, b.maxQueueDepth);
+      row.maxOldestUnfinishedAgeMs = Math.max(
+        row.maxOldestUnfinishedAgeMs,
+        b.maxOldestUnfinishedAgeMs
+      );
+    }
 
     const judgeP50Ms = percentile(state.judgeDurationsMs, 50);
     const judgeP95Ms = percentile(state.judgeDurationsMs, 95);
@@ -627,14 +770,20 @@ export class ObservabilityStore {
 
     return {
       http: {
-        totalRequests: totalHttp,
-        requestsPerMinute: recentHttp.length,
-        errorCount4xx5xx: errorHttp,
-        errorCount5xx: serverErrorHttp,
-        errorRatePct:
-          totalHttp === 0
-            ? 0
-            : Math.round((errorHttp / totalHttp) * 10000) / 100,
+        // Server errors (5xx) are the error rate; 4xx are refused requests
+        // (bad token, early appeal…) and are counted apart.
+        totalRequests: totals.requests,
+        requestsPerMinute: lastMinute.requests,
+        errorCount5xx: totals.errors5xx,
+        errorCount4xx: totals.errors4xx,
+        errorRatePct: pct(totals.errors5xx, totals.requests),
+        clientErrorRatePct: pct(totals.errors4xx, totals.requests),
+        last5m: {
+          requests: last5m.requests,
+          errors5xx: last5m.errors5xx,
+          errors4xx: last5m.errors4xx,
+          errorRatePct: pct(last5m.errors5xx, last5m.requests),
+        },
       },
       queue: {
         depth: extra.queueDepth,
@@ -684,10 +833,12 @@ export class ObservabilityStore {
         activeRules: Object.keys(state.activeAlerts ?? {}),
         latest: state.alerts[state.alerts.length - 1] ?? null,
       },
+      timeseries: series,
     };
   }
 
   clear(): void {
+    this.pendingHttp = [];
     if (!this.storagePath) {
       this.memoryState = createEmptyObsState();
       return;

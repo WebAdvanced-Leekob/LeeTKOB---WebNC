@@ -10,12 +10,15 @@ import {
 import { authMiddleware } from '../middlewares/auth.middleware.js';
 import { defaultObsStore } from '../observability/obs-store.js';
 import { defaultSubmissionQueue } from '../queue/submission-queue.js';
-import { defaultDataStore } from '../store/data-store.js';
+import { deadlinePassed, defaultDataStore } from '../store/data-store.js';
 import type { SubmissionJob } from '../types/sandbox.types.js';
 import { asyncHandler } from '../utils/async-handler.js';
 import { studentJudgeView } from '../utils/student-judge-view.js';
 
 export const submissionsRouter = Router();
+
+/** FAQ-05: code over 64 KB is refused and does not count as a submission. */
+export const MAX_SOURCE_CODE_BYTES = 64 * 1024;
 
 submissionsRouter.post(
   '/api/v1/classes/:classId/labs/:labId/submissions',
@@ -57,6 +60,20 @@ submissionsRouter.post(
         return;
       }
 
+      // FAQ-03: the deadline is compared with the time the server received
+      // the submission; one received before it stays valid while it waits.
+      const submitStart = new Date();
+      if (lab.dueAt && deadlinePassed(lab, submitStart.getTime())) {
+        sendProblemDetails(res, {
+          type: `${PROBLEM_BASE_URL}/submission-deadline-passed`,
+          title: 'Submission Deadline Passed',
+          status: 409,
+          detail: `The deadline for this lab was ${lab.dueAt}; submissions are closed (FAQ-03).`,
+          instance: req.originalUrl,
+        });
+        return;
+      }
+
       const { sourceCode } = (req.body ?? {}) as { sourceCode?: unknown };
       if (typeof sourceCode !== 'string' || sourceCode.trim().length === 0) {
         badRequest(
@@ -69,16 +86,26 @@ submissionsRouter.post(
         );
         return;
       }
+      const codeBytes = Buffer.byteLength(sourceCode, 'utf8');
+      if (codeBytes > MAX_SOURCE_CODE_BYTES) {
+        sendProblemDetails(res, {
+          type: `${PROBLEM_BASE_URL}/source-code-too-large`,
+          title: 'Source Code Too Large',
+          status: 413,
+          detail: `The code is ${codeBytes} bytes; the limit is ${MAX_SOURCE_CODE_BYTES} bytes (64 KB, FAQ-05). It was not recorded as a submission.`,
+          instance: req.originalUrl,
+        });
+        return;
+      }
 
-      const submitStart = new Date();
+      // The job carries no copy of the lab's tests; the worker reads them.
       const job: SubmissionJob = {
         submissionId: randomUUID(),
         labId,
         studentAnonymousId: user.id,
         sourceCode,
-        testCases: lab.testCases,
       };
-      defaultDataStore.createSubmission(job);
+      defaultDataStore.createSubmission(job, submitStart.toISOString());
       try {
         await defaultSubmissionQueue.enqueue(job);
         const submitEnd = new Date();
@@ -228,17 +255,31 @@ submissionsRouter.get(
         ? defaultDataStore.getSubmissionsByStudent(labId, user.id)
         : defaultDataStore.getSubmissionsByLab(labId);
 
+    // One store read for every row's mark, not one per row (C8).
+    const summaries = defaultDataStore.getPublishedMarkSummaries(
+      list.map((sub) => sub.submissionId)
+    );
+    // FAQ-02: the student's last submission is the one that counts.
+    const latestByStudent = new Map<string, string>();
+    for (const sub of list) {
+      latestByStudent.set(sub.studentAnonymousId, sub.submissionId);
+    }
+    const receivedAt = defaultDataStore.getSubmissionReceivedAtMap(
+      list.map((sub) => sub.submissionId)
+    );
+
     const items = list.map((sub) => {
-      const publishedSummary = defaultDataStore.getPublishedMarkSummary(
-        sub.submissionId
-      );
+      const publishedSummary = summaries.get(sub.submissionId);
       return {
         submissionId: sub.submissionId,
         labId: sub.labId,
         studentAnonymousId: sub.studentAnonymousId,
         status: sub.status,
+        receivedAt: receivedAt.get(sub.submissionId) ?? null,
         ...(sub.result ? studentJudgeView(sub.result) : {}),
         ...(publishedSummary ? publishedSummary : { published: false }),
+        counted:
+          latestByStudent.get(sub.studentAnonymousId) === sub.submissionId,
       };
     });
 

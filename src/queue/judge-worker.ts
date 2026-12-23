@@ -191,6 +191,11 @@ export class JudgeWorker {
         { labId: job.labId }
       );
 
+      // C8: the API no longer copies the lab's tests into every job; the
+      // tests are read from the lab when the job is judged.
+      const lab = this.dataStore.getLab(job.labId);
+      const testCases = job.testCases ?? lab?.testCases ?? [];
+
       let result: SandboxExecutionResult;
       let failed = false;
       const sandboxStart = new Date();
@@ -198,7 +203,7 @@ export class JudgeWorker {
         result = await runSandboxCode({
           sourceCode: job.sourceCode,
           limits: job.limits,
-          testCases: job.testCases,
+          testCases,
         });
       } catch (error) {
         // The runner reports sandbox outages as `infrastructureError` (retried
@@ -212,7 +217,7 @@ export class JudgeWorker {
           compileOutput: errorMessage,
           status: 'RUNTIME_ERROR',
           passedTests: 0,
-          totalTests: job.testCases.length,
+          totalTests: testCases.length,
           cpuTimeMs: 0,
           memoryKb: 0,
           stdout: '',
@@ -249,9 +254,22 @@ export class JudgeWorker {
       }
       this.sandboxFailures = 0;
 
-      const lab = this.dataStore.getLab(job.labId);
       const items: { item: StoredReviewQueueItem; randomValue?: number }[] = [];
-      if (lab && result.status === 'ACCEPTED') {
+      // FAQ-02: only a student's last submission is reviewed. One the student
+      // has already replaced is judged (they see its verdict) but not sent to
+      // the hard rules or the model.
+      const counted =
+        !stored || this.dataStore.isCountedSubmission(job.submissionId);
+      if (!counted) {
+        defaultObsStore.log(
+          'info',
+          'leetkob-worker',
+          job.submissionId,
+          'Constraint check skipped: a later submission of the same student replaced this one',
+          { labId: job.labId }
+        );
+      }
+      if (lab && counted && result.status === 'ACCEPTED') {
         let verdicts: ConstraintVerdict[];
         try {
           verdicts = await runWithTraceId(job.submissionId, () =>
@@ -308,7 +326,12 @@ export class JudgeWorker {
 
       const storeStart = new Date();
       if (stored) {
-        this.dataStore.completeSubmission(job.submissionId, result, items);
+        this.dataStore.completeSubmission(
+          job.submissionId,
+          result,
+          items,
+          this.rng
+        );
       } else {
         // Queue-only clients have no DataStore submission to complete.
         for (const { item, randomValue } of items) {

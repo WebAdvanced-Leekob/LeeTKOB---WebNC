@@ -37,4 +37,6 @@ export type {
   AuthUser,
   Lab,
   PublishStatus,
+  PublishedMarkSummary,
+  NotCountedMarkSummary,
 } from './review-queue.types.js';

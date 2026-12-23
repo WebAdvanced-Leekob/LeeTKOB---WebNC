@@ -7,7 +7,12 @@ import {
   sendProblemDetails,
 } from '../errors/problem-details.js';
 import { authMiddleware } from '../middlewares/auth.middleware.js';
-import { defaultDataStore, type ReviewDecision } from '../store/data-store.js';
+import { defaultObsStore } from '../observability/obs-store.js';
+import {
+  deadlinePassed,
+  defaultDataStore,
+  type ReviewDecision,
+} from '../store/data-store.js';
 import type { Verdict } from '../types/review-queue.types.js';
 import { splitSourceLines } from '../utils/source-lines.js';
 
@@ -148,6 +153,18 @@ reviewActionsRouter.post(
       );
       return;
     }
+    // FAQ-02: an item of a replaced submission is no longer in the queue.
+    if (!defaultDataStore.isCountedSubmission(item.submissionId)) {
+      sendProblemDetails(res, {
+        type: `${PROBLEM_BASE_URL}/submission-not-counted`,
+        title: 'Submission Not Counted',
+        status: 409,
+        detail:
+          'A later submission of the same student replaced this one; review that submission instead (FAQ-02).',
+        instance: req.originalUrl,
+      });
+      return;
+    }
     // A confirmed `unsure` is not a decision yet, so the TA may still resolve it.
     if (item.status === 'reviewed' && item.verdict !== 'unsure') {
       sendProblemDetails(res, {
@@ -208,6 +225,24 @@ reviewActionsRouter.post(
             ...(lines ? { evidenceLines: lines } : {}),
           };
     const reviewed = defaultDataStore.reviewItem(item.id, req.user!.id, action);
+    // FAQ-10: the decision log (who, when, old and new verdict) also goes to
+    // the structured log, searchable by the submission id.
+    const log = defaultDataStore.getReviewDecisionLog(reviewed.id);
+    const last = log[log.length - 1];
+    defaultObsStore.log(
+      'info',
+      'leetkob-api',
+      reviewed.submissionId,
+      'TA review decision recorded',
+      {
+        reviewItemId: reviewed.id,
+        constraintId: reviewed.constraintId,
+        decision: last?.decision ?? null,
+        previousVerdict: last?.previousVerdict ?? null,
+        newVerdict: last?.newVerdict ?? null,
+        decidedBy: last?.decidedBy ?? null,
+      }
+    );
     res.status(200).json({
       id: reviewed.id,
       submissionId: reviewed.submissionId,
@@ -225,6 +260,35 @@ reviewActionsRouter.post(
   }
 );
 
+/**
+ * FAQ-10: the full decision history of one review item. Kept off the
+ * review-queue contract so its response schema is unchanged.
+ */
+reviewActionsRouter.get(
+  `${base}/review-queue/:itemId/history`,
+  (req: Request<LabParams & { itemId: string }>, res: Response) => {
+    const item = defaultDataStore.getReviewItem(req.params.itemId);
+    if (!item || item.labId !== req.params.labId) {
+      notFound(
+        res,
+        req.originalUrl,
+        'Review item not found in this lab.',
+        'review-item-not-found',
+        'Review Item Not Found'
+      );
+      return;
+    }
+    res.status(200).json({
+      id: item.id,
+      submissionId: item.submissionId,
+      constraintId: item.constraintId,
+      verdict: item.verdict,
+      status: item.status,
+      decisions: defaultDataStore.getReviewDecisionLog(item.id),
+    });
+  }
+);
+
 reviewActionsRouter.get(
   `${base}/publish-status`,
   (req: Request<LabParams>, res: Response) => {
@@ -235,6 +299,18 @@ reviewActionsRouter.get(
 reviewActionsRouter.post(
   `${base}/publish`,
   (req: Request<LabParams>, res: Response) => {
+    const lab = defaultDataStore.getLab(req.params.labId);
+    // FAQ-12: Publish only after the deadline. Publishing again stays a no-op.
+    if (lab && lab.status !== 'published' && !deadlinePassed(lab)) {
+      sendProblemDetails(res, {
+        type: `${PROBLEM_BASE_URL}/deadline-not-reached`,
+        title: 'Deadline Not Reached',
+        status: 409,
+        detail: `This lab accepts submissions until ${lab.dueAt}; marks can be published after that (FAQ-12).`,
+        instance: req.originalUrl,
+      });
+      return;
+    }
     const status = defaultDataStore.getPublishStatus(req.params.labId);
     if (!status.canPublish) {
       sendProblemDetails(res, {

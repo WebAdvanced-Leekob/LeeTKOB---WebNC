@@ -95,6 +95,12 @@
                 </label>
               </div>
               <label>
+                Hạn nộp (tùy chọn, giờ máy bạn). Có hạn thì sau hạn không nhận
+                bài (FAQ-03) và chỉ Publish được sau hạn (FAQ-12). Để trống thì
+                lab nhận bài tới khi Publish.
+                <input id="labDueAt" type="datetime-local" />
+              </label>
+              <label>
                 Đề bài
                 <textarea
                   id="labStatement"
@@ -221,6 +227,7 @@
         <div id="studentView" class="hidden stack-lg">
           <section class="card">
             <h2 id="studentLabTitle">Chọn một Lab</h2>
+            <p id="studentLabDueAt" class="muted"></p>
             <p id="studentLabStatement" class="pre-wrap"></p>
             <div class="disclosure-box">
               <strong>Thông báo rà soát (FAQ-06):</strong> Bài làm C++ của bạn
@@ -267,7 +274,39 @@
                 Làm mới
               </button>
             </div>
+            <p class="muted">
+              Chỉ bài nộp cuối cùng của bạn được tính điểm và được soát ràng
+              buộc (FAQ-02).
+            </p>
             <div id="studentSubmissionsList" class="stack-sm"></div>
+          </section>
+
+          <section class="card">
+            <h2>Khiếu nại</h2>
+            <p class="muted">
+              Khiếu nại một khoản trừ sau khi TA Publish (FAQ-13). Trước khi
+              Publish, hoặc với bài không phải của bạn, hệ thống sẽ từ chối và
+              hiện mã lỗi.
+            </p>
+            <form id="studentAppealForm" class="stack">
+              <div class="grid-2">
+                <label>
+                  Submission ID
+                  <input id="appealSubmissionId" type="text" required />
+                </label>
+                <label>
+                  Review Item ID của khoản trừ (có sau khi Publish)
+                  <input id="appealReviewItemId" type="text" />
+                </label>
+              </div>
+              <label>
+                Lý do (ít nhất một câu)
+                <input id="appealReason" type="text" required />
+              </label>
+              <button class="btn btn-secondary" type="submit">
+                Gửi khiếu nại
+              </button>
+            </form>
           </section>
         </div>
       </section>

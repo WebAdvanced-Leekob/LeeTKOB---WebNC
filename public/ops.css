@@ -341,3 +341,12 @@ select {
 .hidden {
   display: none !important;
 }
+
+.series-bar {
+  display: inline-block;
+  height: 8px;
+  min-width: 1px;
+  background: currentColor;
+  opacity: 0.5;
+  vertical-align: middle;
+}

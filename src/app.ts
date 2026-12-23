@@ -28,9 +28,12 @@ const publicDir = path.resolve(currentDir, '..', 'public');
 app.use(express.json({ limit: '5mb' }));
 app.use(express.static(publicDir));
 
-// Record HTTP request rate & error metrics (skip /api/v1/obs polling noise).
+// Record HTTP request rate & error metrics. Skipped: the dashboard's own
+// polling (/api/v1/obs) and the container health check (/healthz every few
+// seconds), which would otherwise make up most of the "traffic".
+const UNMETERED_PATHS = new Set(['/healthz', '/version']);
 app.use((req: Request, res: Response, next: NextFunction) => {
-  if (req.path.startsWith('/api/v1/obs/')) {
+  if (req.path.startsWith('/api/v1/obs/') || UNMETERED_PATHS.has(req.path)) {
     next();
     return;
   }

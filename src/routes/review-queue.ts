@@ -154,7 +154,8 @@ reviewQueueRouter.get(
       return;
     }
 
-    if (!user.assignedClassIds.includes(lab.classId)) {
+    // Administrators see every class, as on every other TA route (C5).
+    if (user.role !== 'admin' && !user.assignedClassIds.includes(lab.classId)) {
       forbidden(
         res,
         req.originalUrl,

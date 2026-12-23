@@ -115,6 +115,30 @@ async function getObsSummary() {
   }
 }
 
+/**
+ * Submissions the server holds for this lab, per student id. Read before and
+ * after the run, so "created twice" is what the server stored, not a guess
+ * from the ids in our own responses (a retried request whose first attempt
+ * was stored would otherwise go unnoticed).
+ */
+async function countServerSubmissions(labId) {
+  const { res, body } = await fetchJson(
+    `/api/v1/classes/${encodeURIComponent(CLASS_ID)}/labs/${encodeURIComponent(labId)}/submissions`,
+    { headers: { Authorization: `Bearer ${TA_TOKEN}` } }
+  );
+  if (!res.ok || !Array.isArray(body?.items)) {
+    throw new Error(`Failed to list submissions: HTTP ${res.status}`);
+  }
+  const counts = new Map();
+  for (const item of body.items) {
+    counts.set(
+      item.studentAnonymousId,
+      (counts.get(item.studentAnonymousId) || 0) + 1
+    );
+  }
+  return counts;
+}
+
 async function ensureLab() {
   if (EXISTING_LAB_ID) return EXISTING_LAB_ID;
   const { res, body } = await fetchJson(
@@ -266,6 +290,7 @@ async function main() {
   console.log(`Provisioned ${students.length} student accounts.`);
 
   const beforeObs = await getObsSummary();
+  const beforeCounts = await countServerSubmissions(labId);
 
   // Spread submissions evenly across SEND_WINDOW_MS (<= 10 seconds).
   const sendStart = Date.now();
@@ -339,6 +364,19 @@ async function main() {
   const drainTimeMs = Date.now() - sendStart;
   const afterObs = await getObsSummary();
 
+  // Ask the server how many submissions each of our students has now.
+  const afterCounts = await countServerSubmissions(labId);
+  let serverNewSubmissions = 0;
+  let createdTwice = 0;
+  const studentsWithoutSubmission = [];
+  for (const student of students) {
+    const added =
+      (afterCounts.get(student.id) || 0) - (beforeCounts.get(student.id) || 0);
+    serverNewSubmissions += Math.max(0, added);
+    if (added > 1) createdTwice += added - 1;
+    if (added <= 0) studentsWithoutSubmission.push(student.id);
+  }
+
   const modelCallsDelta =
     beforeObs && afterObs
       ? Math.max(0, afterObs.model.calls - beforeObs.model.calls)
@@ -366,7 +404,11 @@ async function main() {
     timedOutCount: pending.size,
     failedSubmissions: failedSubmits.length,
     failedByStatus,
-    duplicateSubmissions: duplicateCount,
+    // Server-side count (C11): each student should have exactly one new submission.
+    serverNewSubmissions,
+    createdTwice,
+    studentsWithoutSubmission: studentsWithoutSubmission.length,
+    duplicateSubmissionIdsInResponses: duplicateCount,
     retries429: submitResults.reduce((s, r) => s + r.retries, 0),
     latencyP50Ms: percentile(latenciesMs, 50),
     latencyP95Ms: percentile(latenciesMs, 95),
@@ -378,7 +420,13 @@ async function main() {
   console.log('\n=== LOAD TEST REPORT ===');
   console.log(JSON.stringify(report, null, 2));
 
-  if (failedSubmits.length > 0 || pending.size > 0 || duplicateCount > 0) {
+  if (
+    failedSubmits.length > 0 ||
+    pending.size > 0 ||
+    duplicateCount > 0 ||
+    createdTwice > 0 ||
+    studentsWithoutSubmission.length > 0
+  ) {
     process.exitCode = 1;
   }
 }

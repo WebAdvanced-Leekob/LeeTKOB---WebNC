@@ -46,6 +46,11 @@ const server = app.listen(PORT, () => {
 const alertTimer = setInterval(() => {
   try {
     const metrics = defaultSubmissionQueue.getQueueMetrics();
+    // Buffered request metrics and a queue sample for the dashboard series.
+    defaultObsStore.flushMetrics({
+      depth: metrics.unfinishedCount,
+      oldestUnfinishedAgeMs: metrics.oldestUnfinishedAgeMs,
+    });
     defaultObsStore.evaluateQueueAge(
       metrics.oldestUnfinishedAgeMs,
       metrics.unfinishedCount
@@ -65,6 +70,11 @@ async function shutdown(): Promise<void> {
   await new Promise<void>((resolve) => {
     server.close(() => resolve());
   });
+  try {
+    defaultObsStore.flushMetrics();
+  } catch (error) {
+    console.error('Could not write the last request metrics:', error);
+  }
 }
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

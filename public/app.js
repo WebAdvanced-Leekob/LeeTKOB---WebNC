@@ -43,11 +43,13 @@
       ? await res.json()
       : await res.text();
     if (!res.ok) {
-      const detail =
-        (payload && typeof payload === 'object' && payload.detail) ||
-        (payload && typeof payload === 'object' && payload.title) ||
-        `HTTP ${res.status}`;
-      throw new Error(detail);
+      const problem = payload && typeof payload === 'object' ? payload : {};
+      const detail = problem.detail || problem.title || `HTTP ${res.status}`;
+      // Show the RFC 9457 type too (e.g. 409 lab-not-published), so a refusal
+      // can be matched with the error the contract names.
+      const slug =
+        typeof problem.type === 'string' ? problem.type.split('/').pop() : '';
+      throw new Error(`${detail} [${res.status}${slug ? ` ${slug}` : ''}]`);
     }
     return payload;
   }
@@ -90,6 +92,14 @@
     $('constraintsContainer').appendChild(row);
   }
 
+  function dueAtText(lab) {
+    if (!lab || !lab.dueAt)
+      return 'Không đặt hạn nộp (nhận bài tới khi Publish)';
+    const due = new Date(lab.dueAt);
+    const passed = Date.now() >= due.getTime();
+    return `Hạn nộp: ${due.toLocaleString()}${passed ? ' (đã hết hạn)' : ''}`;
+  }
+
   function renderLabOptions() {
     const sel = $('labSelect');
     sel.innerHTML = '';
@@ -108,7 +118,7 @@
     sel.value = state.activeLabId;
     const active = state.labs.find((l) => l.id === state.activeLabId);
     $('labStatusSummary').innerHTML = active
-      ? `Lab ID: <code>${active.id}</code> · <span class="badge badge-${active.status || 'draft'}">${active.status || 'draft'}</span>`
+      ? `Lab ID: <code>${escapeHtml(active.id)}</code> · <span class="badge badge-${escapeHtml(active.status || 'draft')}">${escapeHtml(active.status || 'draft')}</span> · ${escapeHtml(dueAtText(active))}`
       : 'Chưa có lab nào trong lớp này.';
   }
 
@@ -133,10 +143,12 @@
     list.innerHTML = '';
     if (!lab) {
       $('studentLabTitle').textContent = 'Chọn một Lab';
+      $('studentLabDueAt').textContent = '';
       $('studentLabStatement').textContent = '';
       return;
     }
     $('studentLabTitle').textContent = lab.title;
+    $('studentLabDueAt').textContent = dueAtText(lab);
     $('studentLabStatement').textContent = lab.statement || '(Không có đề bài)';
     for (const c of lab.constraints || []) {
       const li = document.createElement('li');
@@ -258,6 +270,10 @@
         '<p class="muted">Bạn chưa nộp bài nào cho lab này.</p>';
       return;
     }
+    const counted = items.find((s) => s.counted);
+    if (counted && !$('appealSubmissionId').value) {
+      $('appealSubmissionId').value = counted.submissionId;
+    }
 
     for (const sub of items) {
       const card = document.createElement('div');
@@ -265,7 +281,10 @@
 
       let publishedHtml =
         '<p class="muted">Kết quả soát ràng buộc sẽ hiển thị sau khi TA Publish (FAQ-08).</p>';
-      if (sub.published) {
+      if (sub.published && sub.counted === false) {
+        publishedHtml =
+          '<p class="muted">Bài này không được chấm điểm: bạn đã nộp một bài sau nó (FAQ-02).</p>';
+      } else if (sub.published) {
         const deductionsHtml =
           (sub.deductions || []).length === 0
             ? '<p class="muted">Không có khoản trừ.</p>'
@@ -313,15 +332,30 @@
         `;
       }
 
+      const countedBadge = sub.counted
+        ? '<span class="badge badge-published">bài được tính</span>'
+        : '<span class="badge">không được tính</span>';
       card.innerHTML = `
         <div class="inline-row">
           <code>${escapeHtml(sub.submissionId)}</code>
           <span class="badge badge-${escapeHtml(sub.status)}">${escapeHtml(sub.status)}</span>
+          ${countedBadge}
+          ${sub.receivedAt ? `<span class="muted">nhận lúc ${escapeHtml(new Date(sub.receivedAt).toLocaleString())}</span>` : ''}
+          <button type="button" class="btn btn-secondary btn-sm" data-appeal-prefill="${escapeHtml(sub.submissionId)}">Khiếu nại bài này</button>
         </div>
         ${sub.totalTests !== undefined ? judgeSummaryHtml(sub) : '<p class="muted">Đang chờ chấm</p>'}
         ${publishedHtml}
       `;
 
+      card
+        .querySelector('[data-appeal-prefill]')
+        .addEventListener('click', () => {
+          $('appealSubmissionId').value = sub.submissionId;
+          const first = (sub.deductions || []).find((d) => !d.removed);
+          $('appealReviewItemId').value = first ? first.reviewItemId : '';
+          $('appealReason').focus();
+          $('studentAppealForm').scrollIntoView({ behavior: 'smooth' });
+        });
       card.querySelectorAll('[data-appeal-btn]').forEach((btn) => {
         btn.addEventListener('click', async () => {
           const reviewItemId = btn.getAttribute('data-appeal-btn');
@@ -386,7 +420,8 @@
 
     const base = `/api/v1/classes/${encodeURIComponent(state.classId)}/labs/${encodeURIComponent(state.activeLabId)}`;
     const pub = await api(`${base}/publish-status`);
-    pubBox.innerHTML = `Trạng thái Publish: <strong>${pub.canPublish ? 'Sẵn sàng Publish' : 'Chưa thể Publish'}</strong> · Số mục chưa xử lý: <strong>${pub.unreviewedCount}</strong>`;
+    const beforeDue = (pub.reasons || []).includes('deadline-not-reached');
+    pubBox.innerHTML = `Trạng thái Publish: <strong>${pub.canPublish ? 'Sẵn sàng Publish' : 'Chưa thể Publish'}</strong> · Số mục chưa xử lý: <strong>${escapeHtml(pub.unreviewedCount)}</strong>${pub.dueAt ? ` · Hạn nộp: ${escapeHtml(new Date(pub.dueAt).toLocaleString())}${beforeDue ? ' (chưa hết hạn, FAQ-12)' : ''}` : ''}`;
 
     const status = $('queueStatusFilter').value;
     const data = await api(`${base}/review-queue?status=${status}&limit=50`);
@@ -658,6 +693,7 @@
         deduction: Number(row.querySelector('[data-field="deduction"]').value),
       }));
       const capRaw = $('labSpendingCap').value.trim();
+      const dueRaw = $('labDueAt').value;
       const lab = await api(
         `/api/v1/classes/${encodeURIComponent(state.classId)}/labs`,
         {
@@ -668,6 +704,7 @@
             testCases,
             constraints,
             ...(capRaw ? { spendingCapUsd: Number(capRaw) } : {}),
+            ...(dueRaw ? { dueAt: new Date(dueRaw).toISOString() } : {}),
           }),
         }
       );
@@ -676,6 +713,30 @@
       await loadLabs();
     } catch (err) {
       showAlert(err.message, 'error');
+    }
+  });
+
+  // C4: the appeal form works before Publish too, so a refused appeal (409
+  // lab-not-published, or 403 for someone else's submission) shows its error.
+  $('studentAppealForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const submissionId = $('appealSubmissionId').value.trim();
+    try {
+      clearAlert();
+      await api(
+        `/api/v1/submissions/${encodeURIComponent(submissionId)}/appeals`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            reviewItemId: $('appealReviewItemId').value.trim(),
+            reason: $('appealReason').value.trim(),
+          }),
+        }
+      );
+      showAlert('Đã gửi khiếu nại thành công.', 'success');
+      await loadStudentSubmissions();
+    } catch (err) {
+      showAlert(`Khiếu nại bị từ chối: ${err.message}`, 'error');
     }
   });
 

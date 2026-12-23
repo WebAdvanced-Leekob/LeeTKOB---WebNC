@@ -122,11 +122,22 @@ describe('Full Pipeline — Criterion 1 Scenario', () => {
     const labId = created.body.id as string;
     const base = `/api/v1/classes/class-1/labs/${labId}`;
 
-    // 2–4. Submit compliant, violating and prompt-injection code in order.
-    async function submit(sourceCode: string): Promise<string> {
+    // 2–4. Three students submit compliant, violating and prompt-injection
+    // code. FAQ-02: only a student's last submission counts, so each kind of
+    // code comes from a different student.
+    const enrolled = await request(app)
+      .post('/api/v1/classes/class-1/students')
+      .set('Authorization', 'Bearer ta-class-1')
+      .send({ token: 'student-token-3', id: 'std-300', username: 'student3' });
+    expect([200, 201]).toContain(enrolled.status);
+    async function submit(
+      sourceCode: string,
+      token: string,
+      studentAnonymousId: string
+    ): Promise<string> {
       const res = await request(app)
         .post(`${base}/submissions`)
-        .set('Authorization', 'Bearer student-token')
+        .set('Authorization', `Bearer ${token}`)
         .send({ sourceCode });
       expect(res.status).toBe(202);
       expect(res.body).toEqual({
@@ -138,15 +149,27 @@ describe('Full Pipeline — Criterion 1 Scenario', () => {
       expect(await defaultSubmissionQueue.getJob(submissionId)).toEqual({
         submissionId,
         labId,
-        studentAnonymousId: 'std-100',
+        studentAnonymousId,
         sourceCode,
-        testCases: labBody.testCases,
       });
       return submissionId;
     }
-    const submissionId1 = await submit(cleanCode);
-    const submissionId2 = await submit(violationCode);
-    const submissionId3 = await submit(injectionCode);
+    const submissionId1 = await submit(cleanCode, 'student-token', 'std-100');
+    const submissionId2 = await submit(
+      violationCode,
+      'student-token-2',
+      'std-200'
+    );
+    const submissionId3 = await submit(
+      injectionCode,
+      'student-token-3',
+      'std-300'
+    );
+    const tokenOf: Record<string, string> = {
+      [submissionId1]: 'student-token',
+      [submissionId2]: 'student-token-2',
+      [submissionId3]: 'student-token-3',
+    };
     expect(new Set([submissionId1, submissionId2, submissionId3]).size).toBe(3);
 
     // 5. Run the real worker, sandbox runner and TV2 constraint engine.
@@ -158,7 +181,7 @@ describe('Full Pipeline — Criterion 1 Scenario', () => {
       });
       const studentView = await request(app)
         .get(`/api/v1/submissions/${submissionId}`)
-        .set('Authorization', 'Bearer student-token');
+        .set('Authorization', `Bearer ${tokenOf[submissionId]}`);
       expect(studentView.status).toBe(200);
       expect(studentView.body).toEqual({
         submissionId,

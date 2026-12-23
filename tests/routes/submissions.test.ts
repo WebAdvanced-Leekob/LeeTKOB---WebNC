@@ -71,7 +71,6 @@ describe('POST /api/v1/classes/:classId/labs/:labId/submissions', () => {
       labId,
       studentAnonymousId: 'std-100',
       sourceCode,
-      testCases: defaultDataStore.getLab(labId)!.testCases,
     };
     expect(defaultDataStore.getSubmission(submissionId)).toEqual({
       ...job,

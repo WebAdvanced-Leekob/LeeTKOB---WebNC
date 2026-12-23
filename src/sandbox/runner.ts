@@ -19,15 +19,33 @@ export interface RunSandboxCodeOptions {
   testCases?: TestCase[];
 }
 
+/**
+ * FAQ-05 defaults: CPU 1 s per test, wall time 3 x CPU, 256 MB, 16 processes
+ * (threads included), 1 MB of output per test, 10 s to compile.
+ */
 export const DEFAULT_SANDBOX_LIMITS: SandboxLimits = {
-  cpuTimeLimitMs: 2000,
+  cpuTimeLimitMs: 1000,
   wallClockLimitMs: 3000,
   memoryLimitMb: 256,
-  outputLimitKb: 64,
-  pidsLimit: 64,
+  outputLimitKb: 1024,
+  pidsLimit: 16,
 };
 
-const COMPILE_TIMEOUT_MS = 15000;
+const COMPILE_TIMEOUT_MS = 10000;
+
+/**
+ * stdout/stderr/compiler text kept in the stored result. The full output (up
+ * to the 1 MB limit) is still compared with the expected answer; only the
+ * copy saved with every submission is cut, so 80 results do not bloat the
+ * JSON stores.
+ */
+export const STORED_OUTPUT_LIMIT_CHARS = 64 * 1024;
+
+function clip(text: string): string {
+  return text.length > STORED_OUTPUT_LIMIT_CHARS
+    ? `${text.slice(0, STORED_OUTPUT_LIMIT_CHARS)}\n[output truncated]`
+    : text;
+}
 const CONTAINER_START_TIMEOUT_MS = 10000;
 
 /**
@@ -75,15 +93,28 @@ export function isDockerAvailable(): boolean {
 /**
  * Execute C++ code inside isolated Docker container adhering to 9 security minimums
  */
-export async function runSandboxCode(
-  options: RunSandboxCodeOptions
-): Promise<SandboxExecutionResult> {
-  const { sourceCode, limits: customLimits, testCases = [] } = options;
-
+/** FAQ-05 defaults; the wall time follows the CPU limit (3x) unless set. */
+export function resolveSandboxLimits(
+  customLimits?: Partial<SandboxLimits>
+): SandboxLimits {
   const limits: SandboxLimits = {
     ...DEFAULT_SANDBOX_LIMITS,
     ...customLimits,
   };
+  if (
+    customLimits?.cpuTimeLimitMs !== undefined &&
+    customLimits.wallClockLimitMs === undefined
+  ) {
+    limits.wallClockLimitMs = 3 * customLimits.cpuTimeLimitMs;
+  }
+  return limits;
+}
+
+export async function runSandboxCode(
+  options: RunSandboxCodeOptions
+): Promise<SandboxExecutionResult> {
+  const { sourceCode, limits: customLimits, testCases = [] } = options;
+  const limits = resolveSandboxLimits(customLimits);
 
   if (!isDockerAvailable()) {
     return sandboxUnavailable(
@@ -92,7 +123,13 @@ export async function runSandboxCode(
     );
   }
 
-  return executeInDockerSandbox(sourceCode, limits, testCases);
+  const result = await executeInDockerSandbox(sourceCode, limits, testCases);
+  return {
+    ...result,
+    compileOutput: clip(result.compileOutput),
+    stdout: clip(result.stdout),
+    stderr: clip(result.stderr),
+  };
 }
 
 /**

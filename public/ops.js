@@ -46,6 +46,38 @@
     }
   }
 
+  // Last 30 minutes, one row per minute (newest first); empty minutes hidden.
+  function renderSeries(rows) {
+    const body = $('seriesBody');
+    if (!body) return;
+    const active = rows
+      .filter(
+        (r) =>
+          r.requests ||
+          r.judged ||
+          r.maxQueueDepth ||
+          r.maxOldestUnfinishedAgeMs
+      )
+      .reverse();
+    const peak = Math.max(1, ...active.map((r) => r.requests));
+    body.innerHTML =
+      active.length === 0
+        ? '<tr><td colspan="7" class="muted">Chưa có dữ liệu trong 30 phút qua.</td></tr>'
+        : active
+            .map(
+              (r) => `<tr>
+                <td>${escapeHtml(new Date(r.minute).toLocaleTimeString())}</td>
+                <td><span class="series-bar" style="width:${Math.round((r.requests / peak) * 80)}px"></span> ${escapeHtml(r.requests)}</td>
+                <td>${escapeHtml(r.errors5xx)} / ${escapeHtml(r.errors4xx)}</td>
+                <td>${escapeHtml(r.maxQueueDepth)}</td>
+                <td>${escapeHtml(Math.round(r.maxOldestUnfinishedAgeMs / 1000))}s</td>
+                <td>${escapeHtml(r.judged)}</td>
+                <td>${escapeHtml(Math.round(r.maxResultLatencyMs / 1000))}s${r.sloBreaches ? ` (${escapeHtml(r.sloBreaches)} over SLO)` : ''}</td>
+              </tr>`
+            )
+            .join('');
+  }
+
   async function loadSummary() {
     const s = await api('/api/v1/obs/summary');
     $('sloBadge').textContent = s.slo.status;
@@ -54,11 +86,13 @@
       `SLO: ${s.slo.description} · Compliance: ${s.slo.observedCompliancePct}% (target ${s.slo.targetCompliancePct}%)`;
 
     $('kpiRpm').textContent = `${s.http.requestsPerMinute}/min`;
+    // 5xx is the error rate; 4xx (refused requests) is shown apart.
     $('kpiErrors').textContent =
-      `${s.http.errorCount4xx5xx} errors (${s.http.errorRatePct}%) · ${s.http.errorCount5xx} 5xx`;
+      `5xx: ${s.http.errorCount5xx} (${s.http.errorRatePct}%) · last 5 min ${s.http.last5m.errors5xx}/${s.http.last5m.requests} · 4xx: ${s.http.errorCount4xx}`;
     $('kpiQueueDepth').textContent = String(s.queue.depth);
     $('kpiOldestJob').textContent =
-      `oldest: ${Math.round(s.queue.oldestQueuedAgeMs)}ms`;
+      `oldest queued: ${Math.round(s.queue.oldestQueuedAgeMs / 1000)}s · oldest unfinished: ${Math.round(s.queue.oldestUnfinishedAgeMs / 1000)}s`;
+    renderSeries(s.timeseries || []);
     $('kpiJudgeP95').textContent = `p95: ${s.judge.p95Ms}ms`;
     $('kpiJudgeP50').textContent =
       `p50: ${s.judge.p50Ms}ms · ${s.judge.completedCount} done`;

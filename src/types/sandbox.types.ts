@@ -22,7 +22,11 @@ export interface SubmissionJob {
   labId: string;
   studentAnonymousId: string;
   sourceCode: string;
-  testCases: TestCase[];
+  /**
+   * Tests to run. The API leaves it out and the worker reads the lab's tests
+   * when it judges, so each submission does not carry a copy of the test data.
+   */
+  testCases?: TestCase[];
   limits?: SandboxLimits;
 }
 
