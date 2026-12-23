@@ -320,3 +320,51 @@ code {
   border-radius: 4px;
   font-size: 0.85em;
 }
+
+/* TA code view (FAQ-09): numbered lines; ticked lines become the evidence. */
+.code-view {
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.code-view .code-line {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  font-weight: 400;
+  font-size: inherit;
+}
+
+.code-view .code-line input {
+  padding: 0;
+  margin: 0;
+}
+
+.code-view .code-line code {
+  white-space: pre;
+  background: none;
+  padding: 0;
+  font-size: inherit;
+}
+
+.code-ln {
+  min-width: 3ch;
+  text-align: right;
+  color: var(--muted);
+  user-select: none;
+}
+
+.code-line-flagged {
+  background: #fef3c7;
+}
+
+.code-view .code-line:has(input:checked) {
+  background: #fee2e2;
+}

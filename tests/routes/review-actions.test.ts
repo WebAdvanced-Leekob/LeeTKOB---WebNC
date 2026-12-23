@@ -312,7 +312,11 @@ describe('Review action access guards', () => {
           await decide(
             item.id,
             item.verdict === 'unsure'
-              ? { decision: 'override', newVerdict: 'violation' }
+              ? {
+                  decision: 'override',
+                  newVerdict: 'violation',
+                  evidenceLines: [1],
+                }
               : { decision: 'confirm' },
             'admin-token'
           )

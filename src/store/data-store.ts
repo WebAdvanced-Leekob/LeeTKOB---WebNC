@@ -17,6 +17,7 @@ import type {
   SandboxExecutionResult,
   SubmissionJob,
 } from '../types/sandbox.types.js';
+import { splitSourceLines } from '../utils/source-lines.js';
 import {
   readJsonFile,
   resolveDefaultStorePath,
@@ -37,7 +38,13 @@ export interface StoredReviewQueueItem extends ReviewQueueItem {
 
 export type ReviewDecision =
   | { decision: 'confirm' }
-  | { decision: 'override'; newVerdict: Verdict; reason?: string };
+  | {
+      decision: 'override';
+      newVerdict: Verdict;
+      reason?: string;
+      /** Code lines (from 1) the TA points to when choosing `violation` (FAQ-09). */
+      evidenceLines?: number[];
+    };
 
 export interface StoredLab extends Lab {
   status?: 'published';
@@ -481,6 +488,20 @@ export class DataStore {
             ? (item.unsureReason ?? 'model_unsure')
             : null;
         if (decision.newVerdict === 'pass') item.evidence = [];
+        // FAQ-09: a TA's violation rests on the lines the TA pointed to,
+        // quoted from the stored code rather than from the model's guess.
+        if (
+          decision.newVerdict === 'violation' &&
+          decision.evidenceLines?.length
+        ) {
+          const lines = splitSourceLines(
+            state.submissions[item.submissionId]?.sourceCode ?? ''
+          );
+          item.evidence = decision.evidenceLines.map((line) => ({
+            line,
+            text: lines[line - 1] ?? '',
+          }));
+        }
         // Keep the queue's suggested deduction in step with the new verdict (FAQ-11).
         item.suggestedDeduction =
           decision.newVerdict === 'violation'

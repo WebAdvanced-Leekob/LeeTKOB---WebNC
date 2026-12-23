@@ -336,6 +336,31 @@
     }
   }
 
+  // FAQ-09: show the whole code, numbered like the evidence lines. Lines the
+  // checker flagged are highlighted but not pre-ticked: the TA points to them.
+  async function renderCodePanel(panel, base, item, selectable) {
+    const src = await api(
+      `${base}/submissions/${encodeURIComponent(item.submissionId)}/source`
+    );
+    const flagged = new Set((item.evidence || []).map((e) => e.line));
+    const rows = src.lines
+      .map((l) => {
+        const box =
+          selectable && l.text.trim()
+            ? `<input type="checkbox" data-line="${l.line}" />`
+            : selectable
+              ? '<input type="checkbox" disabled />'
+              : '';
+        return `<label class="code-line${flagged.has(l.line) ? ' code-line-flagged' : ''}">${box}<span class="code-ln">${l.line}</span><code>${escapeHtml(l.text) || ' '}</code></label>`;
+      })
+      .join('');
+    panel.innerHTML = `
+      <div class="muted">${src.lineCount} dòng.${flagged.size ? ' Nền vàng: dòng bộ soát đã đánh dấu.' : ''}${selectable ? ' Tick các dòng làm bằng chứng trước khi chọn Violation.' : ''}</div>
+      <div class="code-view">${rows}</div>
+    `;
+    panel.dataset.loaded = '1';
+  }
+
   async function loadQueueAndPublishStatus() {
     const queueBox = $('reviewQueueList');
     const pubBox = $('publishStatusBox');
@@ -365,6 +390,8 @@
         .map((e) => `L${e.line}: ${e.text}`)
         .join(' | ');
       const canDecide = item.status === 'pending' || item.verdict === 'unsure';
+      // FAQ-09: an unsure verdict has no default; the TA picks pass or violation.
+      const canConfirm = canDecide && item.verdict !== 'unsure';
       card.innerHTML = `
         <div class="inline-row">
           <strong>${escapeHtml(item.constraintId)}</strong>
@@ -376,19 +403,58 @@
         <div>${escapeHtml(item.constraintDescription)} (trừ ${escapeHtml(item.suggestedDeduction)})</div>
         ${evidenceText ? `<div class="muted">Bằng chứng: <code>${escapeHtml(evidenceText)}</code></div>` : ''}
         ${item.unsureReason ? `<div class="muted">Nguyên nhân unsure: <code>${escapeHtml(item.unsureReason)}</code></div>` : ''}
+        <div class="inline-row">
+          <button class="btn btn-secondary btn-sm" data-code-toggle>Xem code</button>
+        </div>
+        <div class="stack-sm hidden" data-code-panel></div>
         ${
           canDecide
             ? `<div class="inline-row">
                 <button class="btn btn-success btn-sm" data-act="pass">Override: Pass</button>
                 <button class="btn btn-danger btn-sm" data-act="violation">Override: Violation</button>
-                <button class="btn btn-secondary btn-sm" data-act="confirm">Confirm</button>
+                ${canConfirm ? '<button class="btn btn-secondary btn-sm" data-act="confirm">Confirm</button>' : ''}
               </div>`
             : `<div class="muted">Đã duyệt bởi <code>${escapeHtml(item.reviewedBy)}</code> lúc ${escapeHtml(item.reviewedAt)}</div>`
         }
       `;
+      const panel = card.querySelector('[data-code-panel]');
+      const openCode = async () => {
+        if (!panel.dataset.loaded) {
+          await renderCodePanel(panel, base, item, canDecide);
+        }
+        panel.classList.remove('hidden');
+      };
+      card
+        .querySelector('[data-code-toggle]')
+        .addEventListener('click', async () => {
+          try {
+            if (panel.dataset.loaded && !panel.classList.contains('hidden')) {
+              panel.classList.add('hidden');
+              return;
+            }
+            await openCode();
+          } catch (err) {
+            showAlert(err.message, 'error');
+          }
+        });
       card.querySelectorAll('[data-act]').forEach((btn) => {
         btn.addEventListener('click', async () => {
           const act = btn.getAttribute('data-act');
+          const evidenceLines = [
+            ...panel.querySelectorAll('input[data-line]:checked'),
+          ].map((box) => Number(box.getAttribute('data-line')));
+          if (act === 'violation' && evidenceLines.length === 0) {
+            try {
+              await openCode();
+              showAlert(
+                'Chọn Violation phải tick ít nhất một dòng code làm bằng chứng (FAQ-09).',
+                'error'
+              );
+            } catch (err) {
+              showAlert(err.message, 'error');
+            }
+            return;
+          }
           const body =
             act === 'confirm'
               ? { decision: 'confirm' }
@@ -396,6 +462,7 @@
                   decision: 'override',
                   newVerdict: act,
                   reason: `TA set ${act} via web UI`,
+                  ...(act === 'violation' ? { evidenceLines } : {}),
                 };
           try {
             clearAlert();

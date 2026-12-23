@@ -9,6 +9,7 @@ import {
 import { authMiddleware } from '../middlewares/auth.middleware.js';
 import { defaultDataStore, type ReviewDecision } from '../store/data-store.js';
 import type { Verdict } from '../types/review-queue.types.js';
+import { splitSourceLines } from '../utils/source-lines.js';
 
 export const reviewActionsRouter = Router();
 const base = '/api/v1/classes/:classId/labs/:labId';
@@ -51,6 +52,88 @@ reviewActionsRouter.use(
   }
 );
 
+const MAX_EVIDENCE_LINES = 50;
+
+type EvidenceCheck =
+  | { lines: number[] }
+  | {
+      problem: {
+        type: string;
+        title: string;
+        detail: string;
+        invalidLines?: number[];
+      };
+    };
+
+function checkEvidenceLines(
+  value: unknown,
+  submissionId: string
+): EvidenceCheck {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.length > MAX_EVIDENCE_LINES ||
+    !value.every((line) => Number.isInteger(line) && (line as number) >= 1)
+  ) {
+    return {
+      problem: {
+        type: `${PROBLEM_BASE_URL}/evidence-required`,
+        title: 'Evidence Required',
+        detail: `Changing a verdict to violation requires evidenceLines: 1 to ${MAX_EVIDENCE_LINES} code line numbers, counted from 1 (FAQ-09).`,
+      },
+    };
+  }
+  const lines = [...new Set(value as number[])].sort((a, b) => a - b);
+  const submission = defaultDataStore.getSubmission(submissionId);
+  // Items whose submission is not stored (seeded fixtures) keep the line numbers only.
+  if (!submission) return { lines };
+  const source = splitSourceLines(submission.sourceCode);
+  const invalidLines = lines.filter(
+    (line) => line > source.length || source[line - 1].trim().length === 0
+  );
+  if (invalidLines.length > 0) {
+    return {
+      problem: {
+        type: `${PROBLEM_BASE_URL}/invalid-evidence-lines`,
+        title: 'Invalid Evidence Lines',
+        detail: `Line(s) ${invalidLines.join(', ')} are not non-blank lines of this submission, which has ${source.length} line(s).`,
+        invalidLines,
+      },
+    };
+  }
+  return { lines };
+}
+
+/**
+ * FAQ-09: the TA sees the whole submitted code, numbered the same way as the
+ * evidence lines. Kept off the review-queue contract so that response is unchanged.
+ */
+reviewActionsRouter.get(
+  `${base}/submissions/:submissionId/source`,
+  (req: Request<LabParams & { submissionId: string }>, res: Response) => {
+    const submission = defaultDataStore.getSubmission(req.params.submissionId);
+    if (!submission || submission.labId !== req.params.labId) {
+      notFound(
+        res,
+        req.originalUrl,
+        'Submission not found in this lab.',
+        'submission-not-found',
+        'Submission Not Found'
+      );
+      return;
+    }
+    const lines = splitSourceLines(submission.sourceCode);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.status(200).json({
+      submissionId: submission.submissionId,
+      labId: submission.labId,
+      studentAnonymousId: submission.studentAnonymousId,
+      lineCount: lines.length,
+      lines: lines.map((text, index) => ({ line: index + 1, text })),
+    });
+  }
+);
+
 reviewActionsRouter.post(
   `${base}/review-queue/:itemId/decision`,
   (req: Request<LabParams & { itemId: string }>, res: Response) => {
@@ -76,10 +159,12 @@ reviewActionsRouter.post(
       });
       return;
     }
-    const { decision, newVerdict, reason } = (req.body ?? {}) as {
+    const { decision, newVerdict, reason, evidenceLines } = (req.body ??
+      {}) as {
       decision?: unknown;
       newVerdict?: unknown;
       reason?: unknown;
+      evidenceLines?: unknown;
     };
     const verdicts: unknown[] = ['violation', 'unsure', 'pass'];
     if (
@@ -98,6 +183,21 @@ reviewActionsRouter.post(
       );
       return;
     }
+    // FAQ-09/FAQ-10: no evidence, no deduction. Choosing `violation` means
+    // pointing to at least one non-blank line of the submitted code.
+    let lines: number[] | undefined;
+    if (decision === 'override' && newVerdict === 'violation') {
+      const checked = checkEvidenceLines(evidenceLines, item.submissionId);
+      if ('problem' in checked) {
+        sendProblemDetails(res, {
+          ...checked.problem,
+          status: 400,
+          instance: req.originalUrl,
+        });
+        return;
+      }
+      lines = checked.lines;
+    }
     const action: ReviewDecision =
       decision === 'confirm'
         ? { decision }
@@ -105,6 +205,7 @@ reviewActionsRouter.post(
             decision,
             newVerdict: newVerdict as Verdict,
             ...(typeof reason === 'string' ? { reason } : {}),
+            ...(lines ? { evidenceLines: lines } : {}),
           };
     const reviewed = defaultDataStore.reviewItem(item.id, req.user!.id, action);
     res.status(200).json({
