@@ -286,6 +286,15 @@ export class DataStore {
     return structuredClone(this.readState().accounts[token] ?? null);
   }
 
+  /** Revokes a bearer token; returns false when it did not exist. */
+  removeAccount(token: string): boolean {
+    return this.updateState((state) => {
+      if (!state.accounts[token]) return { result: false, changed: false };
+      delete state.accounts[token];
+      return { result: true, changed: true };
+    });
+  }
+
   createLab(lab: Lab): Lab {
     return this.updateState((state) => {
       if (state.labs[lab.id]) {

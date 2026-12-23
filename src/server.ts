@@ -2,10 +2,19 @@ import 'dotenv/config';
 import app from './app.js';
 import { defaultObsStore } from './observability/obs-store.js';
 import { defaultSubmissionQueue } from './queue/submission-queue.js';
+import { secureProductionAccounts } from './store/seed-accounts.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 const ALERT_EVAL_INTERVAL_MS =
   Number(process.env.ALERT_EVAL_INTERVAL_MS) || 5000;
+
+// Fails fast (before listening) if production would run with public demo tokens.
+const revoked = secureProductionAccounts();
+if (revoked.length > 0) {
+  console.warn(
+    `Revoked ${revoked.length} public demo token(s) from the store.`
+  );
+}
 
 const server = app.listen(PORT, () => {
   console.log(`LeeTKOB API server running on port ${PORT}`);

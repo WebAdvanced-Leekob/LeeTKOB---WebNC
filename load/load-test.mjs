@@ -15,6 +15,8 @@
  *   MAX_429_RETRIES   (optional) default: 5
  */
 
+import { randomUUID } from 'node:crypto';
+
 const BASE_URL = (process.env.BASE_URL || '').replace(/\/+$/, '');
 const TA_TOKEN = process.env.TA_TOKEN || '';
 const OBS_TOKEN = process.env.OBS_TOKEN || TA_TOKEN;
@@ -163,7 +165,9 @@ async function provisionStudents(count) {
     const student = {
       id: `load-std-${suffix}`,
       username: `load_student_${suffix}`,
-      token: `load-student-token-${suffix}`,
+      // A fresh unguessable token per run: the repository is public, so a fixed
+      // token would let anyone act as these 80 students on the deployment.
+      token: `load-${randomUUID()}`,
     };
     const { res } = await fetchJson(
       `/api/v1/classes/${encodeURIComponent(CLASS_ID)}/students`,

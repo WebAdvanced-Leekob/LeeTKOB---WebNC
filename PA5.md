@@ -19,6 +19,7 @@
   - `DEPLOY_API_KEY` / `GEMINI_API_KEY`, `MODEL_PROVIDER`, `MODEL_NAME`
   - `MODEL_SPENDING_CAP_USD`, `MODEL_OFF=0`
   - `OBS_READONLY_TOKEN` (required in production — no default fallback; shared in `ACCESS.md` only)
+  - `SEED_ADMIN_TOKEN`, `SEED_TA1_TOKEN`, `SEED_TA2_TOKEN`, `SEED_STUDENT1_TOKEN`, `SEED_STUDENT2_TOKEN` — bearer tokens of the marking accounts (admin, TA class-1, TA class-2, student 1 `std-100`, student 2 `std-200`). With `NODE_ENV=production` the API refuses to start while any of them is unset, and revokes the public demo tokens (`admin-token`, `ta-class-1`, …) from a persisted store. Generate them with `openssl rand -hex 24`; share them only in `ACCESS.md`.
   - `SLO_JUDGE_LATENCY_MS=60000`
   - `DOCKER_GID` (host Docker socket group ID on Linux)
   - `APP_COMMIT_HASH` (set to the deployed commit hash so `/version` matches `pa5`)
