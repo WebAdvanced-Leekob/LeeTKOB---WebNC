@@ -34,7 +34,7 @@ Messages are the team chat/session log of the person running the deployment; the
 - **How we found out:** a person saw the `502` page right after a redeploy (`21:59:54`). The `EACCES` fault was found by our own rehearsal (`22:09:51`) before it reached users.
 - **How long after it started:** the crash loop began with the rebuild a few minutes before `21:59:54`, so it was seen within minutes, but only because someone was looking. Nothing would have told us otherwise.
 - **Would our criterion 3 alert catch it today?**
-  - **The crash loop: no.** Our alerts are evaluated inside the API process, and an API that cannot start cannot raise an alert. The Docker healthcheck marks the container unhealthy but notifies nobody. An external uptime check is still an open follow-up.
+  - **The crash loop: not by our in-app alerts; yes by the external uptime check.** Our alerts are evaluated inside the API process, and an API that cannot start cannot raise an alert. The Docker healthcheck marks the container unhealthy but notifies nobody. Since `2026-12-23` an external UptimeRobot check calls `/healthz` every 5 min from outside the VPS and e-mails the team when it fails, so a crash loop like this one would now be reported within about 5–10 minutes (follow-up table, last row).
   - **The stranded jobs: yes.** Since `86b57ee` (`2026-12-23`), the API checks the oldest unfinished job (queued, or `processing` with no result) every 5 s and fires `queue_oldest_job_age_breach` when it is older than the 60 s SLO target. A job stuck in `processing` would page within about 65 s. We saw this alert fire and resolve in a rehearsal on `2026-12-23` (Appendix B). When this incident happened, the only latency alert fired when a job *completed* late, so it could never fire for a job that never completed.
 
 ## 5. Root cause
@@ -57,7 +57,7 @@ Messages are the team chat/session log of the person running the deployment; the
 | Worker crash recovery (`requeueStalled`), atomic verdict storage, `unsure` fallback on engine error. | Huỳnh Lê Minh Triết | **Done** | `ce55d62`, `tests/queue/judge-worker.test.ts` |
 | **Detection:** alert on the oldest unfinished job (queued or stuck in `processing`), evaluated by the API so it fires even when the worker is dead. | Huỳnh Lê Minh Triết | **Done** | `86b57ee`, `tests/audit/a5-slo-and-queue-alert.test.ts`; fired and resolved in the rehearsal in Appendix B |
 | Shared `OBS_STORE_PATH` and `CALL_LOG_PATH` on `/app/.leetkob-data` for both containers. | Team (PA#5) | **Done** | `cb268df` |
-| External uptime check on `<PUBLIC_URL>/healthz` during the marking window, so a crash loop pages someone (our in-app alerts cannot). | Huỳnh Lê Minh Triết | **Open** | Set up when the PA#5 deployment is live |
+| **Detection:** external uptime check on `https://leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com/healthz` (and `/`) during the marking window, so a crash loop pages someone (our in-app alerts cannot). | Huỳnh Lê Minh Triết | **Done** (`2026-12-23`, about `16:25`) | UptimeRobot, HTTP check every 5 min with an e-mail alert; public status page <https://stats.uptimerobot.com/8cq5qwmM26>; screenshot [uptime-monitor.png](uptime-monitor.png) (both monitors Up, 100%). The alert path has not been tested with a real outage. |
 
 ## Appendix A: output quoted in the timeline
 VPS, `2026-11-28 22:01:21` (excerpt):
