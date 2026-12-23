@@ -707,3 +707,19 @@ Rejected:
 - Adding `WORKER_CONCURRENCY` to `.env`: it would change `tests/server.test.ts`.
 - Per-lab limit changes by the TA (FAQ-05 allows them): not done for lack of time; PA5.md states defaults only.
 By hand: The user approved the two test edits and asked for a single commit at the end. The user still has to rebuild the Docker images on the VPS for the new sandbox limits, and re-run the load test so `load/RESULT.md` shows the new field names.
+
+## 2026-12-23 — PA5 remaining-work checklist before the 22:00 deadline
+Tool: Claude Code
+Asked for: List what the team still has to do to finish PA5, with group D deferred.
+Kept: An ordered checklist built from `rubric/pa_5_rubric.md`, `manual.md` and the repo state: `pa5` tag not created yet; `fix/pa5` not merged to `main`; placeholders still in `PA5.md` (URL, video link) and `load/RESULT.md` (all numbers); no `ACCESS.md`; the post-mortem uptime follow-up still Open; `AI-LOG.md` line 431 still holds the cost placeholder and names DeepSeek while `.env.example` defaults to Gemini.
+Changed: Corrected `manual.md`'s order of steps: the load test and `RESULT.md` come before the tag, and the video link may be committed after the tag, because a docs-only commit does not change the deployed build.
+Rejected: Doing the deploy, the load test or the recording myself (they need the VPS, real accounts and the team's model key). Fixing group D now (the user deferred it). The one exception flagged is the Gemini `?key=` URL parameter, because criterion 3 caps at 4 if a key shows in a log; it is already redacted by the `AIza…` pattern, so it is flagged as optional.
+By hand: The user decides the production model, the domain/HTTPS setup and the self-assessed total.
+
+## 2026-12-23 — D1: send the Gemini API key only in the request header
+Tool: Claude Code
+Asked for: Remove the `?key=` query parameter from the Gemini endpoint in `src/checker/llm-client.ts`.
+Kept: The endpoint URL no longer carries the key. It is sent only in the `x-goog-api-key` header, which the call already set, so Gemini still authenticates the same way. A URL printed by an error, proxy or log line can no longer leak the key (rubric criterion 3 caps at 4 if a key appears in a log). New test `tests/audit/d1-gemini-key-not-in-url.test.ts` with a mocked `fetch` and a fake key checks that the URL is exactly the bare `:generateContent` endpoint and that the key is in the header. No real model call. `npm run check` is green: 48 files, 341 tests.
+Changed: Nothing after review.
+Rejected: Relying only on the `AIza…` redaction in `obs-store.ts`: it protects our own logs, not a URL that a proxy or a thrown fetch error might print.
+By hand: The user asked for this one D item before deploying; the rest of group D stays deferred.

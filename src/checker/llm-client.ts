@@ -191,7 +191,9 @@ export async function callGeminiApi(
   }
 
   const normalizedModel = model.startsWith('models/') ? model.slice(7) : model;
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${normalizedModel}:generateContent?key=${key}`;
+  // The key travels only in the x-goog-api-key header, never in the URL,
+  // so an error or log line that prints the endpoint cannot leak it.
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${normalizedModel}:generateContent`;
   const maxRetries = 2;
   let attempt = 0;
   let response!: Response;
