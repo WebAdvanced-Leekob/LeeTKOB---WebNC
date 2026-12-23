@@ -1,0 +1,104 @@
+azureuser@leetkob-pa3:~/LeeTKOB---WebNC$ cat ~/load-stats.txt
+=== 08:03:24
+ 08:03:24 up 28 days, 2 min,  1 user,  load average: 0.12, 0.13, 0.12
+NAME                               CPU %     MEM USAGE / LIMIT
+leetkob---webnc-leetkob-worker-1   5.97%     62.87MiB / 7.697GiB
+leetkob---webnc-leetkob-api-1      42.29%    67.58MiB / 7.697GiB
+--                                 --        -- / --
+=== 08:03:42
+ 08:03:42 up 28 days, 2 min,  1 user,  load average: 0.37, 0.19, 0.14
+NAME                               CPU %     MEM USAGE / LIMIT
+leetkob---webnc-leetkob-worker-1   5.34%     48.86MiB / 7.697GiB
+leetkob---webnc-leetkob-api-1      20.94%    69.97MiB / 7.697GiB
+=== 08:03:59
+ 08:03:59 up 28 days, 2 min,  1 user,  load average: 0.55, 0.24, 0.16
+NAME                               CPU %     MEM USAGE / LIMIT
+leetkob---webnc-leetkob-worker-1   0.03%     41.45MiB / 7.697GiB
+leetkob---webnc-leetkob-api-1      12.94%    66.56MiB / 7.697GiB
+--                                 --        -- / --
+=== 08:04:17
+ 08:04:17 up 28 days, 3 min,  1 user,  load average: 0.72, 0.30, 0.18
+NAME                               CPU %     MEM USAGE / LIMIT
+leetkob---webnc-leetkob-worker-1   0.01%     60.64MiB / 7.697GiB
+leetkob---webnc-leetkob-api-1      36.85%    60.42MiB / 7.697GiB
+=== 08:04:34
+ 08:04:34 up 28 days, 3 min,  1 user,  load average: 0.88, 0.36, 0.20
+NAME                               CPU %     MEM USAGE / LIMIT
+leetkob---webnc-leetkob-worker-1   5.66%     68.32MiB / 7.697GiB
+leetkob---webnc-leetkob-api-1      3.18%     74.15MiB / 7.697GiB
+=== 08:04:51
+ 08:04:51 up 28 days, 3 min,  1 user,  load average: 0.84, 0.37, 0.21
+NAME                               CPU %     MEM USAGE / LIMIT
+leetkob---webnc-leetkob-worker-1   6.89%     56.51MiB / 7.697GiB
+leetkob---webnc-leetkob-api-1      2.63%     60.73MiB / 7.697GiB
+=== 08:05:08
+ 08:05:08 up 28 days, 4 min,  1 user,  load average: 0.87, 0.40, 0.22
+NAME                               CPU %     MEM USAGE / LIMIT
+leetkob---webnc-leetkob-worker-1   5.83%     77.32MiB / 7.697GiB
+leetkob---webnc-leetkob-api-1      0.77%     72.91MiB / 7.697GiB
+=== 08:05:25
+ 08:05:25 up 28 days, 4 min,  1 user,  load average: 0.77, 0.41, 0.23
+NAME                               CPU %     MEM USAGE / LIMIT
+leetkob---webnc-leetkob-worker-1   0.02%     74.36MiB / 7.697GiB
+leetkob---webnc-leetkob-api-1      0.01%     60.46MiB / 7.697GiB
+=== 08:05:41
+ 08:05:41 up 28 days, 4 min,  1 user,  load average: 1.13, 0.51, 0.26
+NAME                               CPU %     MEM USAGE / LIMIT
+leetkob---webnc-leetkob-worker-1   7.67%     81.21MiB / 7.697GiB
+leetkob---webnc-leetkob-api-1      0.03%     68.43MiB / 7.697GiB
+=== 08:05:58
+ 08:05:58 up 28 days, 4 min,  1 user,  load average: 1.34, 0.58, 0.29
+NAME                               CPU %     MEM USAGE / LIMIT
+leetkob---webnc-leetkob-worker-1   0.01%     74.06MiB / 7.697GiB
+leetkob---webnc-leetkob-api-1      0.24%     27.3MiB / 7.697GiB
+=== 08:06:15
+ 08:06:15 up 28 days, 5 min,  1 user,  load average: 0.96, 0.54, 0.28
+NAME                               CPU %     MEM USAGE / LIMIT
+leetkob---webnc-leetkob-worker-1   0.01%     78.63MiB / 7.697GiB
+leetkob---webnc-leetkob-api-1      22.79%    37.43MiB / 7.697GiB
+=== 08:06:33
+ 08:06:33 up 28 days, 5 min,  1 user,  load average: 0.95, 0.56, 0.30
+NAME                               CPU %     MEM USAGE / LIMIT
+leetkob---webnc-leetkob-worker-1   12.01%    55.02MiB / 7.697GiB
+leetkob---webnc-leetkob-api-1      0.00%     38.14MiB / 7.697GiB
+--                                 --        -- / --
+=== 08:06:50
+ 08:06:50 up 28 days, 5 min,  1 user,  load average: 1.05, 0.61, 0.32
+NAME                               CPU %     MEM USAGE / LIMIT
+leetkob---webnc-leetkob-worker-1   0.80%     58.26MiB / 7.697GiB
+leetkob---webnc-leetkob-api-1      16.00%    45.31MiB / 7.697GiB
+=== 08:07:06
+ 08:07:06 up 28 days, 6 min,  1 user,  load average: 0.88, 0.60, 0.32
+NAME                               CPU %     MEM USAGE / LIMIT
+leetkob---webnc-leetkob-worker-1   0.05%     82.66MiB / 7.697GiB
+leetkob---webnc-leetkob-api-1      0.00%     51MiB / 7.697GiB
+=== 08:07:23
+ 08:07:23 up 28 days, 6 min,  1 user,  load average: 0.76, 0.58, 0.32
+NAME                               CPU %     MEM USAGE / LIMIT
+leetkob---webnc-leetkob-worker-1   7.24%     82.57MiB / 7.697GiB
+leetkob---webnc-leetkob-api-1      3.34%     50.01MiB / 7.697GiB
+=== 08:07:40
+ 08:07:40 up 28 days, 6 min,  1 user,  load average: 0.77, 0.59, 0.33
+NAME                               CPU %     MEM USAGE / LIMIT
+leetkob---webnc-leetkob-worker-1   0.02%     81.37MiB / 7.697GiB
+leetkob---webnc-leetkob-api-1      0.00%     60.67MiB / 7.697GiB
+=== 08:07:57
+ 08:07:57 up 28 days, 6 min,  1 user,  load average: 0.74, 0.60, 0.33
+NAME                               CPU %     MEM USAGE / LIMIT
+leetkob---webnc-leetkob-worker-1   0.37%     79.63MiB / 7.697GiB
+leetkob---webnc-leetkob-api-1      7.53%     72.23MiB / 7.697GiB
+=== 08:08:14
+ 08:08:14 up 28 days, 7 min,  1 user,  load average: 0.69, 0.59, 0.33
+NAME                               CPU %     MEM USAGE / LIMIT
+leetkob---webnc-leetkob-worker-1   0.82%     73.83MiB / 7.697GiB
+leetkob---webnc-leetkob-api-1      0.01%     65.13MiB / 7.697GiB
+=== 08:08:31
+ 08:08:31 up 28 days, 7 min,  1 user,  load average: 0.60, 0.58, 0.33
+NAME                               CPU %     MEM USAGE / LIMIT
+leetkob---webnc-leetkob-worker-1   0.66%     81.66MiB / 7.697GiB
+leetkob---webnc-leetkob-api-1      0.01%     35.07MiB / 7.697GiB
+=== 08:08:48
+ 08:08:48 up 28 days, 7 min,  1 user,  load average: 0.47, 0.55, 0.33
+NAME                               CPU %     MEM USAGE / LIMIT
+leetkob---webnc-leetkob-worker-1   0.70%     75.19MiB / 7.697GiB
+leetkob---webnc-leetkob-api-1      0.00%     25.63MiB / 7.697GiB

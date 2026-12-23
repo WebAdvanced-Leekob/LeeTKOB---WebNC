@@ -428,7 +428,7 @@ Tool: Antigravity (Gemini Helium / Gemini Hydrogen).
 Asked for: Complete PA#5 build and operations tasks end-to-end (ignoring `ACCESS.md`, FAQ alignment, `GET /version` + footer, real-time submission status UI, publish/appeals/FAQ-14 workflow, structured logs/traces/metrics/SLO/alerts, Docker deployment fixes, containerized 80-submission load test, verified incident post-mortem, `PA5.md`, `AI-LOG.md`, and `SELF_ASSESSMENT_REPORT.md`), auto-committing each subtask separately.
 Kept:
 - Existing PA#2–PA#4 contracts (`docs/contract/review-queue.md`), `DataStore` atomic JSON persistence, `seedAccounts()` 5-account production contract, and `docs/FAQ.md` rules (`FAQ-02`, `FAQ-04`, `FAQ-06`, `FAQ-08`, `FAQ-11`, `FAQ-12`, `FAQ-13`, `FAQ-14`).
-- Production model configuration: `deepseek-ai/deepseek-v4.1-flash-1017` via `api-cdn.deploy.com` (actual per-lab cost after live 80-submission run: `<RECORD_MEASURED_COST_FROM_/ops_AFTER_LIVE_RUN>`).
+- Production model configuration: first `deepseek-ai/deepseek-v4.1-flash-1017` via `api-cdn.deploy.com`; switched on 2026-12-23 to **`gemini-3.5-flash-lite`** (`MODEL_PROVIDER=gemini`, $0.30 / $2.50 per 1M tokens), the model the CI eval gate measures, because the Deploy account was paused. **Measured cost of one lab:** the live 80-submission load test on 2026-12-23 15:03 UTC+7 (lab `97f50fe7-afa2-4950-a3b9-85136ea9ad69`, commit `f914425`) made 80 model calls costing **$0.059431** (about $0.00074 per submission). This is the model-spend delta read from `/ops` before and after the run (`modelCostUsd` in [load/RESULT.md](load/RESULT.md)), not an estimate.
 Changed:
 - **Pre-publish leak & SSE hang caught by Vitest (`756c004`):** Initially added `labId` and `published: false` to pre-publish `GET /api/v1/submissions/:submissionId`, which broke `tests/routes/submissions.test.ts` and `tests/integration/full-pipeline.test.ts`. Reverted to the exact original pre-publish allowlist while keeping post-publish fields strictly gated on `lab.status === 'published'`. Also caught `/stream` hanging for 20s when the queue still reported `'queued'` after `completeSubmission` updated the store directly; fixed SSE/GET status resolution to prefer terminal store statuses (`completed`/`failed`).
 - **Breaking `evaluateSubmissionWithEngine` test spy caught by Vitest (`a4cb64a`):** Passing `traceId` as an explicit property into `evaluateSubmissionWithEngine` broke 2 existing spy assertions in `tests/queue/judge-worker.test.ts`. Refactored trace propagation to Node's built-in `AsyncLocalStorage` (`runWithTraceId` / `getActiveTraceId`) in `src/observability/obs-store.ts` so the engine contract stayed untouched without modifying existing tests.
@@ -723,3 +723,111 @@ Kept: The endpoint URL no longer carries the key. It is sent only in the `x-goog
 Changed: Nothing after review.
 Rejected: Relying only on the `AIza…` redaction in `obs-store.ts`: it protects our own logs, not a URL that a proxy or a thrown fetch error might print.
 By hand: The user asked for this one D item before deploying; the rest of group D stays deferred.
+
+## 2026-12-23 — VPS deployment guide with HTTPS (Caddy)
+Tool: Claude Code
+Asked for: Explain step by step how to deploy LeeTKOB to the team's Azure VPS behind HTTPS.
+Kept: A guide built from `docker-compose.yml`, `Dockerfile` and `.env.example`:
+- Free hostname from the Azure DNS name label (`<label>.<region>.cloudapp.azure.com`) with a static public IP.
+- Azure network rules open only 22, 80 and 443. Docker publishes port 3000 past `ufw`, so the Azure rule is what keeps plain HTTP closed.
+- Caddy as reverse proxy with an automatic Let's Encrypt certificate and `flush_interval -1` so SSE streams.
+- Production `.env` with the `SEED_*` tokens and `OBS_READONLY_TOKEN` made by `openssl rand -hex 24`, and `DOCKER_GID` read from the socket.
+- `APP_COMMIT_HASH=$(git rev-parse HEAD) docker compose up -d --build`, so `/version` cannot fall back to `dev` in a new SSH session.
+- Checks: `/healthz`, `/version`, worker logs, sandbox image present.
+Changed: Replaced `manual.md`'s `export APP_COMMIT_HASH` and then `docker compose up` (two steps) with one inline command, because a later `docker compose up` from a new shell would build with `dev`.
+Rejected: A tunnel from a laptop (rubric: usually down when marked). Nginx and Certbot (more steps than Caddy for the same result). Editing `docker-compose.yml` to bind 3000 to 127.0.0.1 without asking (it is the team's deploy file; the Azure rule gives the same protection).
+By hand: The team runs every command on the VPS, chooses the DNS label and holds the real key and tokens.
+
+## 2026-12-23 — update the existing Azure deployment to the PA5 code
+Tool: Claude Code
+Asked for: Explain how to update the code on the team's existing HTTPS deployment (`leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com`).
+Kept: Read-only probes of the public URL before writing the steps:
+- `/healthz` answers 200 over HTTPS.
+- `/version` answers `Cannot GET /version`, so the live build predates commit `c1ec5be` (an old PA3 build).
+- Port 3000 times out from outside, so plain HTTP is already closed.
+Update steps:
+- Back up the VPS `.env` and the `leetkob-data` volume.
+- List the `.env` keys without printing values.
+- Add the variables production now requires: `SEED_*` tokens and `OBS_READONLY_TOKEN`. Without them the API refuses to start (`secureProductionAccounts` in `src/store/seed-accounts.ts`, `resolveReadOnlyToken` in `src/routes/observability.ts`).
+- `git pull`, then `APP_COMMIT_HASH=$(git rev-parse HEAD) docker compose up -d --build`, then check `/version`, the worker log and the sandbox image.
+Changed: Nothing after review.
+Rejected: Rebuilding the VPS from scratch or reinstalling the proxy (HTTPS already works). `docker compose down -v` (it deletes the data volume).
+By hand: The team runs the commands on the VPS and holds the key and tokens.
+
+## 2026-12-23 — review of the VPS production `.env`
+Tool: Claude Code
+Asked for: Say how to change the VPS `.env` (shown in a screenshot) for the PA5 deployment.
+Kept: The corrected `.env`:
+- Production model switched to `MODEL_PROVIDER=gemini` / `gemini-3.5-flash-lite`, the model the CI eval gate measures. The Deploy (DeepSeek) account is marked paused in `src/checker/call-logger.ts`.
+- `GEMINI_API_KEY` replaces `MODEL_API_KEY`.
+- Prices fixed to $0.30 / $2.50 per 1M tokens: the old 0.075 / 0.30 would under-report spend on `/ops` and in the measured cost.
+- Per-lab cap 0.50 plus `MODEL_TOTAL_CAP_USD=5.00`.
+- `PORT=3000`, `NODE_ENV=production`.
+- `DATABASE_URL` and the `DEPLOY_*` keys removed.
+- Added the `SEED_*` tokens, `OBS_READONLY_TOKEN`, `ALLOW_DEMO_TOKENS=0`, `WORKER_CONCURRENCY` and `SLO_JUDGE_LATENCY_MS`.
+Changed: Nothing after review.
+Rejected: Keeping DeepSeek in production, because its results are not what the eval gate measured, and the account is paused.
+By hand: The screenshot showed both real model keys in clear (the values are not copied here). Recommended action for the team: revoke the Gemini key and create a new one, then update the VPS `.env` and the GitHub `GEMINI_API_KEY` secret. Also revoke the Deploy key.
+
+## 2026-12-23 — check whether the production `.env` can be used as the local `.env`
+Tool: Claude Code
+Asked for: Say whether the local `.env` can be replaced with the production `.env` proposed for the VPS.
+Kept: Tested instead of guessing. The proposed file, with fake key and tokens, was loaded from a temp path through `DOTENV_CONFIG_PATH`, so the real `.env` was not touched; the temp files were deleted afterwards.
+- With the full file: 2 failures in `tests/server.test.ts` (worker lifecycle). `WORKER_CONCURRENCY` reaches `src/worker.ts` through dotenv and changes the worker under test.
+- Without `WORKER_CONCURRENCY`: 48 files / 341 tests pass.
+Recommendation for the local file: the same model and price block, but `NODE_ENV=development`, no `WORKER_CONCURRENCY`, and no `SEED_*` tokens. Locally those tokens would replace the demo tokens the UI and manual tests use.
+Changed: My first check exported the variables into the shell. That leaks them into every test file and gave many failures that a real `.env` would not cause (only `server.ts`, `worker.ts`, `cli.ts` and the seed script load dotenv). I replaced it with the `DOTENV_CONFIG_PATH` run, which matches what the file really does.
+Rejected: Editing the user's `.env` to test it (it holds real secrets; the temp-path run gives the same answer). Changing `tests/server.test.ts` so it tolerates `WORKER_CONCURRENCY` (AGENTS.md: never change a test to make it pass).
+By hand: The user decides the final local values and pastes the new Gemini key.
+
+## 2026-12-23 — confirm which values go into the VPS `.env`
+Tool: Claude Code
+Asked for: Confirm that the placeholders of the production `.env` are filled on the VPS.
+Kept: Yes, on the VPS only. A table of where each value comes from:
+- `GEMINI_API_KEY`: the new key from AI Studio.
+- `OBS_READONLY_TOKEN` and the five `SEED_*` tokens: `openssl rand -hex 24`.
+- `DOCKER_GID`: `stat -c '%g' /var/run/docker.sock`.
+- `WORKER_CONCURRENCY`: from `nproc` / `free -h`.
+Each `SEED_*` token mapped to its account in `src/store/seed-accounts.ts` (admin-001, ta-001 class-1, ta-002 class-2, std-100, std-200), so `ACCESS.md` lists them correctly. Reminder to keep the values out of chat, git and AI-LOG.
+Changed: Nothing.
+Rejected: Generating the tokens in this session (they would end up in the chat transcript).
+By hand: The team creates the key and tokens on the VPS and writes `ACCESS.md`.
+
+## 2026-12-23 — verify the PA5 deployment and plan the remaining steps
+Tool: Claude Code
+Asked for: Confirm the VPS update worked and say what to do next before the load test and the `pa5` tag.
+Kept:
+- Checked the deployment rather than trusting the pasted logs alone. The deployed commit `f914425` is the merge of PR #20 on `origin/main` and contains `024a9b4` (group C) and `efb127e` (D1, no `?key=` in the URL).
+- `/healthz` and `/ops` answer 200 over HTTPS. The public demo token `admin-token` now gets `401` problem+json, which matches "Revoked 5 public demo token(s)" in the API log. The worker log shows `concurrency: 2`.
+- Filled the real URL into `PA5.md` sections 1–5. The video link stays a placeholder until the recording exists.
+- Next steps given:
+  - A smoke submission to prove the sandbox and the new Gemini key on the VPS.
+  - The load test from Docker on the team's laptop, with the `/ops` screenshot and `docker stats` on the VPS during the run.
+  - `RESULT.md` to fill (candidate "change made because of it": `80be5ce`, the `WORKER_CONCURRENCY` worker).
+  - The alert check, then tag `pa5` on `main` and redeploy at the tag.
+  - The video, `SELF_ASSESSMENT_REPORT.md` and the zip.
+Changed: Nothing.
+Rejected: Calling the authenticated API on the live site from this session (that needs the real tokens, which stay out of the chat).
+By hand: The team ran the deployment on the VPS and holds the tokens.
+
+## 2026-12-23 — explain 404 on "Xem code" in the review queue
+Tool: Claude Code
+Asked for: Find out why the TA cannot view the code of review-queue items on production (repeated `404` on `GET .../submissions/a1b2c3d4-.../source`).
+Kept:
+- Diagnosis: the failing requests all target the PA#02 fixture lab `11111111-1111-4111-8111-111111111111` and its seeded submission `a1b2c3d4-...`. `src/routes/review-queue.ts` seeds 5 review items for that lab but never stores their submissions, so `GET /source` in `src/routes/review-actions.ts` correctly answers `404 submission-not-found`. The route works for labs with real submissions (covered by `tests/audit/b2-source-and-evidence.test.ts`). The many repeated requests came from each click on "Xem code" retrying, because the panel was only marked loaded on success.
+- UI fix in `public/app.js`: `api()` now attaches `status` and the problem slug to the thrown error; `renderCodePanel` catches `404 submission-not-found`, says the fixture has no stored code, marks the panel loaded (no more repeated requests) and, for a TA who can decide, shows a text box to type evidence line numbers, which the Violation button reads instead of the checkboxes (the backend already accepts any lines for fixture items).
+- `npm run check` green: 48 files, 341 tests.
+Changed: The Violation alert text now says "tick (or type)" so it fits both modes.
+Rejected: Seeding fake submissions with made-up source for the fixture: it would add fixture submissions to marks, publish and the student views, and the production store is already seeded, so it would not even apply there without a migration. Changing the API contract or the `/source` route: it behaves as designed.
+By hand: The team reported the production console log and asked for the check; deploying the UI fix to the VPS is theirs.
+
+## 2026-12-23 — guide for merging, tagging `pa5` and redeploying at the tag
+Tool: Claude Code
+Asked for: Walk through step 4 (finish the docs, merge to `main`, tag `pa5`, redeploy the VPS at the tag) after the load test was done.
+Kept:
+- Checked the repo first: `fix/pa5` is 2 commits ahead of `main` (`179a125` load result, `ccf10b3` docs); `load/RESULT.md` has no placeholders left; the tag `pa5` does not exist yet.
+- Filled the placeholder on `AI-LOG.md` line 431 with the production model (`gemini-3.5-flash-lite`, switched from DeepSeek) and the measured cost of one lab: $0.059431 for 80 calls. The value is the `/ops` spend delta reported as `modelCostUsd` in `load/RESULT.md`.
+- Commands given: commit, `npm run check`, PR into `main` with green CI, `git tag pa5` on the merged `main`, push the tag. On the VPS: `git fetch --tags`, `git checkout pa5`, `sudo APP_COMMIT_HASH=$(git rev-parse HEAD) docker compose up -d --build`. Then compare `/version` with `git rev-parse pa5`.
+Changed: Nothing after review.
+Rejected: Committing the uncommitted `public/app.js` change (manual evidence lines for seeded fixture items whose source was never stored) without the user's say: it was not made in this session and it would go into the tagged build. Prettier and ESLint pass on it. Committing `smoke-test/` (local test material, not part of the product).
+By hand: The team ran the smoke test and the load test, wrote `load/RESULT.md` with the VPS resource samples, and decides whether the `public/app.js` change goes into `pa5`.

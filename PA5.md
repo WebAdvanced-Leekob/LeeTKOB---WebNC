@@ -1,14 +1,14 @@
 # PA#5 — Final Build, Running and Observed
 
 ## 1. Public URL & Version Endpoint
-- **Public HTTPS URL:** `<FILL_IN_AFTER_DEPLOY>` (example: `https://leetkob.example.com`)
-- **Health endpoint:** `<PUBLIC_URL>/healthz`
-- **Version endpoint:** `<PUBLIC_URL>/version` — returns e.g.:
+- **Public HTTPS URL:** [https://leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com](https://leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com)
+- **Health endpoint:** `https://leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com/healthz`
+- **Version endpoint:** `https://leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com/version` — returns e.g.:
   ```json
   { "service": "leetkob-api", "version": "1.0.0", "commit": "<full-sha>", "shortCommit": "<7-char>" }
   ```
-- **Web UI (TA & Student):** `<PUBLIC_URL>/` (footer also displays `Version: <shortCommit>`)
-- **Observability Dashboard (Read-only):** `<PUBLIC_URL>/ops`
+- **Web UI (TA & Student):** `https://leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com/` (footer also displays `Version: <shortCommit>`)
+- **Observability Dashboard (Read-only):** `https://leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com/ops`
 - **Submitted tag:** `pa5`
 
 ## 2. Deployment & Rollback
@@ -35,8 +35,8 @@ docker compose up -d --build
 ```
 Verify after startup:
 ```bash
-curl -fsS https://<PUBLIC_HOST>/healthz
-curl -fsS https://<PUBLIC_HOST>/version
+curl -fsS https://leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com/healthz
+curl -fsS https://leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com/version
 ```
 
 ### Rollback to previous release
@@ -52,7 +52,7 @@ export APP_COMMIT_HASH=$(git rev-parse HEAD)
 docker compose up -d --build
 
 # 4. Verify active version matches the rollback target
-curl -fsS https://<PUBLIC_HOST>/version
+curl -fsS https://leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com/version
 ```
 
 ## 3. Product Owners' FAQ Entries Relied On
@@ -72,23 +72,23 @@ curl -fsS https://<PUBLIC_HOST>/version
 Steps 2 and 6 can also be done on the student page: the **Khiếu nại** form is always shown (submission ID prefilled with the student's counted submission, editable), and a refused appeal shows its detail with the status and problem type, e.g. `[409 lab-not-published]` or `[403 forbidden-submission-access]`.
 ```bash
 # Step 2: Early appeal before Publish -> 409 /lab-not-published (application/problem+json)
-curl -i -X POST "https://<PUBLIC_HOST>/api/v1/submissions/<SUB2_ID>/appeals" \
+curl -i -X POST "https://leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com/api/v1/submissions/<SUB2_ID>/appeals" \
   -H "Authorization: Bearer <STUDENT2_TOKEN>" -H "Content-Type: application/json" \
   -d '{"reviewItemId":"<ITEM_ID>","reason":"Early appeal test"}'
 
 # Step 5: Duplicate student appeal after reject (FAQ-14) -> 409 /appeal-already-exists
-curl -i -X POST "https://<PUBLIC_HOST>/api/v1/submissions/<SUB2_ID>/appeals" \
+curl -i -X POST "https://leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com/api/v1/submissions/<SUB2_ID>/appeals" \
   -H "Authorization: Bearer <STUDENT2_TOKEN>" -H "Content-Type: application/json" \
   -d '{"reviewItemId":"<ITEM_ID>","reason":"Reopen attempt"}'
 
 # Step 6: Cross-student appeal -> 403 /forbidden-submission-access
-curl -i -X POST "https://<PUBLIC_HOST>/api/v1/submissions/<SUB2_ID>/appeals" \
+curl -i -X POST "https://leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com/api/v1/submissions/<SUB2_ID>/appeals" \
   -H "Authorization: Bearer <STUDENT1_TOKEN>" -H "Content-Type: application/json" \
   -d '{"reviewItemId":"<ITEM_ID>","reason":"Not my submission"}'
 ```
 
 ## 4. Observability Tools, SLO & Alert
-- **Dashboard & Tools:** Built-in `/ops` dashboard (`<PUBLIC_URL>/ops`, read-only token in `ACCESS.md`):
+- **Dashboard & Tools:** Built-in `/ops` dashboard (`https://leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com/ops`, read-only token in `ACCESS.md`):
   - Summary metrics API: `GET /api/v1/obs/summary`
   - Structured log search by ID: `GET /api/v1/obs/logs?id=<submissionId>`
   - Distributed trace waterfall: `GET /api/v1/obs/traces/<submissionId>` (`http.submit` → `queue.wait` → `sandbox.judge` → `constraints.hard_rules` / `model.call` → `verdict.store`)
@@ -107,7 +107,7 @@ curl -i -X POST "https://<PUBLIC_HOST>/api/v1/submissions/<SUB2_ID>/appeals" \
   ```bash
   docker build -t leetkob-load ./load
   docker run --rm \
-    -e BASE_URL="https://<PUBLIC_HOST>" \
+    -e BASE_URL="https://leetkob-pa3-nhom3tl.japaneast.cloudapp.azure.com" \
     -e TA_TOKEN="<TA_TOKEN>" \
     -e OBS_TOKEN="<OBS_READONLY_TOKEN>" \
     -e CLASS_ID="class-1" \
