@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { STATUS_CODES } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, {
@@ -63,11 +65,39 @@ app.use(reviewActionsRouter);
 app.use(appealsRouter);
 app.use(observabilityRouter);
 
-// Body-parser failures (malformed JSON, oversized body) must also be RFC 9457 problem details.
+// No router matched: answer RFC 9457 instead of Express' HTML "Cannot GET" page.
+app.use((req: Request, res: Response) => {
+  sendProblemDetails(res, {
+    type: `${PROBLEM_BASE_URL}/not-found`,
+    title: 'Not Found',
+    status: 404,
+    detail: `No resource matches ${req.method} ${req.path}.`,
+    instance: req.originalUrl,
+  });
+});
+
+// Client errors raised by middleware must also be RFC 9457 problem details:
+// body-parser failures (malformed JSON, oversized body) carry a `type`;
+// others (e.g. a malformed URL in express.static) get a generic problem.
 app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
   const { status, type } = (err ?? {}) as { status?: number; type?: string };
-  if (res.headersSent || typeof status !== 'number' || status >= 500) {
+  if (
+    res.headersSent ||
+    typeof status !== 'number' ||
+    status < 400 ||
+    status >= 500
+  ) {
     next(err);
+    return;
+  }
+  if (typeof type !== 'string') {
+    sendProblemDetails(res, {
+      type: `${PROBLEM_BASE_URL}/bad-request`,
+      title: STATUS_CODES[status] ?? 'Bad Request',
+      status,
+      detail: 'The request could not be processed.',
+      instance: req.originalUrl,
+    });
     return;
   }
   const tooLarge = type === 'entity.too.large';
@@ -78,6 +108,38 @@ app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
     detail: tooLarge
       ? 'The request body exceeds the 5 MB limit.'
       : 'The request body could not be parsed as valid JSON.',
+    instance: req.originalUrl,
+  });
+});
+
+// Last resort for thrown errors and rejected async handlers: log the cause,
+// answer a generic 500 problem (never the message or stack), keep serving.
+// Express needs all four parameters to treat this as an error handler.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+  const message = err instanceof Error ? err.message : String(err);
+  console.error(`[api] ${req.method} ${req.originalUrl} failed:`, err);
+  try {
+    defaultObsStore.log(
+      'error',
+      'leetkob-api',
+      `http-${randomUUID()}`,
+      'Unhandled error while serving a request',
+      { method: req.method, path: req.path, error: message }
+    );
+  } catch {
+    // The obs store itself may be the failing part; the console line above stays.
+  }
+  if (res.headersSent) {
+    // A stream (SSE) had started: close it; the client falls back to polling.
+    res.end();
+    return;
+  }
+  sendProblemDetails(res, {
+    type: `${PROBLEM_BASE_URL}/internal-server-error`,
+    title: 'Internal Server Error',
+    status: 500,
+    detail: 'The server could not complete this request. Try again later.',
     instance: req.originalUrl,
   });
 });

@@ -16,6 +16,27 @@ if (revoked.length > 0) {
   );
 }
 
+// Node 20 stops the process on an unhandled rejection. Request handlers pass
+// their errors to the 500 handler; anything that still escapes (a background
+// timer, a stray promise) is logged instead of taking the API down while
+// students are submitting.
+function onUnhandledRejection(reason: unknown): void {
+  const message = reason instanceof Error ? reason.message : String(reason);
+  console.error('[api] Unhandled promise rejection:', reason);
+  try {
+    defaultObsStore.log(
+      'error',
+      'leetkob-api',
+      'process',
+      'Unhandled promise rejection',
+      { error: message }
+    );
+  } catch {
+    // Keep the console line even if the obs store is the failing part.
+  }
+}
+process.on('unhandledRejection', onUnhandledRejection);
+
 const server = app.listen(PORT, () => {
   console.log(`LeeTKOB API server running on port ${PORT}`);
 });
@@ -40,6 +61,7 @@ async function shutdown(): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   clearInterval(alertTimer);
+  process.off('unhandledRejection', onUnhandledRejection);
   await new Promise<void>((resolve) => {
     server.close(() => resolve());
   });
